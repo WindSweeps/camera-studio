@@ -1,0 +1,6 @@
+.studio/
+.scratch/
+.venv/
+__pycache__/
+dist/
+.DS_Store

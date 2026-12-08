@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#15252a">
+  <title>视场 · 多视角重建</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">{"imports":{"three":"./vendor/build/three.module.min.js","three/addons/controls/OrbitControls.js":"./vendor/examples/jsm/controls/OrbitControls.js"}}</script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span><h1>视场</h1><span class="brand-detail">多视角重建</span></div>
+    <div class="project-bar">
+      <select id="projects" aria-label="切换场景"></select>
+      <button id="new" class="quiet">新建场景</button>
+    </div>
+    <div class="header-actions"><a id="export" class="button" download="camera-scene.zip" aria-disabled="true">导出场景包</a><button id="run" class="primary" disabled><span class="play" aria-hidden="true"></span>开始重建</button></div>
+  </header>
+  <nav id="panel-tabs" aria-label="工作区面板" hidden><button data-panel="inspector">相机设置</button><button data-panel="viewer">三维视图</button></nav>
+  <main id="workspace" data-layout="left">
+    <aside id="inspector" class="panel" aria-label="相机与重建结果">
+      <div class="panel-bar" draggable="true" data-drag="inspector"><span class="grip" aria-hidden="true">⠿</span><h2>场景设置</h2><button class="layout-button" title="调整面板布局" aria-label="调整面板布局">布局</button></div>
+      <nav class="section-tabs" aria-label="场景设置"><button id="camera-tab" aria-pressed="true">相机</button><button id="result-tab" aria-pressed="false">重建结果</button></nav>
+      <section id="camera-pane" class="scroll-pane">
+        <div class="section-head"><h3>相机列表 <span id="count" class="count">0</span></h3><button id="add" class="mini">＋ 添加相机</button></div>
+        <div id="camera-list"></div>
+        <p id="empty-list" class="muted" hidden>添加相机后，为它指定位置和照片。</p>
+        <div id="editor"></div>
+      </section>
+      <section id="result-pane" class="scroll-pane" hidden></section>
+    </aside>
+    <div id="divider" role="separator" aria-label="调整面板尺寸" tabindex="0" aria-orientation="vertical" aria-valuemin="18" aria-valuemax="70" aria-valuenow="30"></div>
+    <section id="viewer" class="panel">
+      <div class="panel-bar view-bar" draggable="true" data-drag="viewer"><span class="grip" aria-hidden="true">⠿</span><h2>三维视图</h2><span class="meter">米 · Y 轴向上</span><button class="layout-button" title="调整面板布局" aria-label="调整三维视图布局">布局</button></div>
+      <div class="stage">
+        <div id="viewport" aria-label="可旋转、缩放的三维点云和相机位置"></div>
+        <div class="view-controls"><div class="segmented" aria-label="观察方向"><button data-view="perspective" aria-pressed="true">透视</button><button data-view="top" aria-pressed="false">俯视</button><button data-view="front" aria-pressed="false">正视</button></div><button id="fit">适应场景</button><button id="grid" aria-pressed="true">网格</button></div>
+        <div id="canvas-msg" role="status" hidden></div>
+        <div class="stage-bottom"><span class="map-key"><i></i>相机视锥</span><button id="place" aria-pressed="false">在地面放置相机</button></div>
+      </div>
+      <div class="view-footer"><span id="status" role="status">正在打开场景…</span><span class="nav-help">拖动旋转 · 右键平移 · 滚轮缩放</span></div>
+    </section>
+  </main>
+  <dialog id="layout-dialog"><form method="dialog"><h2>面板布局</h2>
+    <label>场景设置的位置<select id="layout-choice"><option value="left">左侧</option><option value="right">右侧</option><option value="top">上方</option><option value="bottom">下方</option><option value="tabs">合并为选项卡</option></select></label>
+    <div class="dialog-actions"><button type="button" id="layout-reset">恢复默认布局</button><button class="primary">完成</button></div>
+  </form></dialog>
+  <dialog id="new-dialog"><form id="new-form"><h2>新建场景</h2><label>场景名称<input id="project-name" maxlength="100" required value="我的场景"></label><div class="dialog-actions"><button type="button" id="cancel-new">取消</button><button class="primary">创建</button></div></form></dialog>
+  <dialog id="photo-dialog"><div class="section-head"><h2 id="photo-title">相机照片</h2><button id="close-photo">关闭</button></div><img id="full-photo" alt="所选相机的完整照片"></dialog>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
