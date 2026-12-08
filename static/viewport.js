@@ -5,6 +5,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const FLOOR = new THREE.Plane(UP, 0);
 const PERSPECTIVE = new THREE.Vector3(0.9, 0.68, 1.4).normalize();
 const CAMERA_COLOR = '#8fabbc';
+const REFERENCE_COLOR = '#ffc854';
 const vector = values => new THREE.Vector3().fromArray(values);
 const asRadians = THREE.MathUtils.degToRad;
 
@@ -23,6 +24,7 @@ function release(object) {
 }
 
 function cameraFrame(camera) {
+  if (camera.fovUnknown) return null;
   const center = vector(camera.position);
   const forward = vector(camera.target).sub(center);
   const focusDistance = forward.length();
@@ -44,9 +46,25 @@ function cameraFrame(camera) {
 }
 
 function cameraGlyph(camera, depth, color, selected) {
+  const glyph = new THREE.Group();
+  glyph.position.copy(vector(camera.position));
+  glyph.userData.cameraId = camera.id;
+  if (Array.isArray(camera.referencePoint)) {
+    const end = vector(camera.referencePoint).sub(glyph.position);
+    const guide = lineSegments([new THREE.Vector3(), end], REFERENCE_COLOR, selected ? 0.95 : 0.72);
+    guide.material.depthWrite = false;
+    guide.userData.referenceGuide = true;
+    glyph.add(guide);
+  }
+  if (camera.fovUnknown) {
+    const center = new THREE.Mesh(new THREE.SphereGeometry(depth * 0.1, 12, 8), new THREE.MeshBasicMaterial({color}));
+    center.userData.opticalCenter = true;
+    glyph.add(center);
+    return glyph;
+  }
   const frame = cameraFrame(camera);
-  if (!frame) return null;
-  const {center, forward, right, down, width, height, fx, fy, cx, cy} = frame;
+  if (!frame) return glyph.children.length ? glyph : null;
+  const {forward, right, down, width, height, fx, fy, cx, cy} = frame;
   // 像素中心使用整数坐标，照片边界位于半个像素以外。
   const corner = (x, y) => forward.clone().multiplyScalar(depth)
     .addScaledVector(right, (x - cx) * depth / fx)
@@ -59,8 +77,6 @@ function cameraGlyph(camera, depth, color, selected) {
   const top = corners[0].clone().lerp(corners[1], 0.5);
   const marker = top.clone().addScaledVector(down, -depth * 0.12);
   edges.push(corners[0].clone().lerp(top, 0.65), marker, marker, corners[1].clone().lerp(top, 0.65));
-  const glyph = new THREE.Group();
-  glyph.position.copy(center);
   glyph.add(lineSegments(edges, color));
   const faceGeometry = new THREE.BufferGeometry().setFromPoints(corners);
   faceGeometry.setIndex([0, 1, 2, 0, 2, 3]);
@@ -73,7 +89,6 @@ function cameraGlyph(camera, depth, color, selected) {
   body.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, down.clone().negate(), forward.clone().negate()));
   body.position.addScaledVector(forward, -0.075 * depth);
   glyph.add(body);
-  glyph.userData.cameraId = camera.id;
   return glyph;
 }
 
@@ -128,6 +143,16 @@ export class SceneViewport {
     this.overlay = document.createElement('div');
     Object.assign(this.overlay.style, { position: 'absolute', inset: '0', overflow: 'hidden', pointerEvents: 'none' });
     container.append(this.overlay);
+    this.referenceLabel = makeLabel(this.overlay, '参考原点', REFERENCE_COLOR);
+    this.referenceLabel.dataset.referenceOrigin = 'true';
+    this.referenceLabel.hidden = true;
+    Object.assign(this.referenceLabel.style, {padding:'2px 5px', background:'#18232c', overflow:'visible',
+      boxShadow:'0 0 0 1px #796d4f', zIndex:'1', visibility:'visible'});
+    const originDot = document.createElement('span');
+    Object.assign(originDot.style, {position:'absolute', left:'-12px', top:'50%', width:'10px', height:'10px',
+      transform:'translate(-50%, -50%)', background:REFERENCE_COLOR, border:'2px solid #19242e',
+      borderRadius:'50%', boxShadow:'0 0 0 1px #ffdda1', boxSizing:'border-box'});
+    this.referenceLabel.append(originDot);
     this.scene = new THREE.Scene();
     this.annotations = new THREE.Group();
     this.scene.add(this.annotations);
@@ -233,10 +258,21 @@ export class SceneViewport {
     if (changedCloud) this.setCloud(points);
     if (changedCloud || surface !== this.surfaceData) this.setSurface(surface);
     this.bounds.copy(this.cloudBounds);
-    for (const cam of cameras) this.bounds.expandByPoint(vector(cam.position));
+    this.referenceOrigin = this.cloudReference;
+    for (const cam of cameras) {
+      this.bounds.expandByPoint(vector(cam.position));
+      if (Array.isArray(cam.referencePoint)) {
+        const reference = vector(cam.referencePoint);
+        this.bounds.expandByPoint(reference);
+        if (!this.referenceOrigin) this.referenceOrigin = reference;
+      }
+    }
+    this.referenceLabel.hidden = !this.referenceOrigin;
     // 相机编辑时将观察目标纳入取景，得到点云后使用照片实际覆盖的空间。
     if (this.cloudBounds.isEmpty()) {
-      for (const cam of cameras) this.bounds.expandByPoint(vector(cam.target));
+      for (const cam of cameras) {
+        if (!cam.fovUnknown && cam.target) this.bounds.expandByPoint(vector(cam.target));
+      }
     }
     const radius = this.bounds.getBoundingSphere(new THREE.Sphere()).radius;
     this.radius = radius > 0 ? radius : 1;
@@ -247,8 +283,8 @@ export class SceneViewport {
     for (const cam of cameras) {
       const selected = cam.id === selectedId;
       const color = selected ? this.accent : CAMERA_COLOR;
-      const subjectDistance = vector(cam.position).distanceTo(vector(cam.target));
-      const depth = Math.min(this.radius * 0.22, subjectDistance * 0.28);
+      const depth = cam.fovUnknown ? this.radius * 0.22 :
+        Math.min(this.radius * 0.22, vector(cam.position).distanceTo(vector(cam.target)) * 0.28);
       const glyph = cameraGlyph(cam, depth, color, selected);
       if (!glyph) continue;
       this.scene.add(glyph);
@@ -272,6 +308,7 @@ export class SceneViewport {
     this.pickCloud?.removeFromParent();
     this.pickCloud = null;
     this.points = points;
+    this.cloudReference = null;
     this.cloudBounds.makeEmpty();
     if (this.cloud) release(this.cloud);
     this.cloud = null;
@@ -283,6 +320,7 @@ export class SceneViewport {
     const step = Math.max(1, Math.floor(points.length / 3000));
     for (let i = 0; i < points.length; i++) {
       const { xyz, rgb } = points[i];
+      if (points[i].referenceOrigin && !this.cloudReference) this.cloudReference = vector(xyz);
       positions.set(xyz, i * 3);
       color.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace).toArray(colors, i * 3);
       if (i % step === 0) xyz.forEach((value, axis) => samples[axis].push(value));
@@ -414,7 +452,9 @@ export class SceneViewport {
 
   fitCloud() {
     if (this.cloudBounds.isEmpty()) return this.fit();
-    this.fitBounds(this.cloudBounds, this.cloudBounds.getBoundingSphere(new THREE.Sphere()).radius);
+    const extent = this.cloudBounds.getBoundingSphere(new THREE.Sphere()).radius;
+    if (extent < 1e-8) return this.fit();
+    this.fitBounds(this.cloudBounds, extent);
   }
 
   fitBounds(bounds, extent) {
@@ -622,6 +662,7 @@ export class SceneViewport {
     }
     if (nearest < 0 || nearest >= this.points.length) return;
     const selected = {index: nearest, xyz: this.points[nearest].xyz, rgb: this.points[nearest].rgb};
+    if (this.points[nearest].referenceOrigin) selected.referenceOrigin = true;
     if (this.pickMode === 'measure' && this.selectedPoints.length === 1) {
       if (this.selectedPoints[0].index === nearest) return;
       this.selectedPoints.push(selected);
@@ -648,7 +689,8 @@ export class SceneViewport {
     }
     const distance = this.viewer.position.distanceTo(this.controls.target);
     this.raycaster.params.Line.threshold = distance * Math.tan(asRadians(this.viewer.fov / 2)) * 8 / rect.height;
-    const hit = this.raycaster.intersectObjects(this.glyphs.filter(glyph => glyph.visible), true)[0];
+    const hit = this.raycaster.intersectObjects(this.glyphs.filter(glyph => glyph.visible), true)
+      .find(intersection => !intersection.object.userData.referenceGuide);
     if (hit) this.onSelect?.(hit.object.parent.userData.cameraId);
   }
 
@@ -714,7 +756,8 @@ export class SceneViewport {
       const depth = Math.max(this.viewer.position.distanceTo(sphere.center), this.viewer.near);
       const diameter = sphere.radius * height / (depth * Math.tan(asRadians(this.viewer.fov / 2)));
       const adaptive = 0.95 * diameter / Math.sqrt(this.points.length);
-      this.cloud.material.size = this.pointSize || THREE.MathUtils.clamp(adaptive, 2, 8);
+      this.cloud.material.size = this.cloudReference && this.points.length === 1 ? 9 :
+        this.pointSize || THREE.MathUtils.clamp(adaptive, 2, 8);
     }
     const crop = this.photoRect;
     if (crop) {
@@ -739,6 +782,19 @@ export class SceneViewport {
     for (const label of this.selectionLabels) placeLabel(label.element, label.position, 1, -11, -11);
     // 已选相机优先占用标注位置，近距离的相机仍可通过视锥或侧栏选取。
     const occupied = [];
+    if (this.referenceOrigin) {
+      placeLabel(this.referenceLabel, this.referenceOrigin, 1, 12, -11);
+      if (!this.referenceLabel.hidden) {
+        const node = this.referenceLabel;
+        const u = (projected.x + 1) * width / 2, v = (1 - projected.y) * height / 2;
+        const left = Math.max(2, u + 12 + node.offsetWidth < width ? u + 12 : u - node.offsetWidth - 12);
+        const top = THREE.MathUtils.clamp(v - node.offsetHeight / 2, 2, Math.max(2, height - node.offsetHeight - 2));
+        node.style.transform = `translate(${left}px,${top}px)`;
+        node.firstElementChild.style.left = (u - left) + 'px';
+        node.firstElementChild.style.top = (v - top) + 'px';
+        occupied.push(node.getBoundingClientRect());
+      }
+    }
     for (const label of [...this.labels].sort((a, b) => Number(b.selected) - Number(a.selected))) {
       if (this.photoId === label.element.dataset.cameraId) {
         label.element.hidden = true;

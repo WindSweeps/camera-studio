@@ -72,6 +72,9 @@ dialog{max-width:min(480px,calc(100% - 28px));border:1px solid #a9bdb0;border-ra
 #point-readout{position:absolute;bottom:54px;left:14px;max-width:calc(100% - 28px);display:flex;align-items:center;gap:12px;padding:8px 11px;background:#13272aee;color:#e4f3e8;border:1px solid #53716a;border-radius:4px;font-size:var(--small);font-variant-numeric:tabular-nums}
 #point-info{white-space:pre-line;line-height:1.6}#clear-selection{border:1px solid #597069;white-space:nowrap}
 #viewer{container-type:inline-size}.result-body .metric b{font-family:inherit;font-variant-numeric:tabular-nums}
+.manual-summary{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+#reference-tools button{background:#253d3e;border:1px solid #58716c}
+#reference-details{flex-basis:100%;font-size:var(--small);line-height:1.55;color:#d2e3d9}
 .result-body>.metric:nth-child(2){padding:14px;background:#e2eee3;border:1px solid #a8c3ad;border-radius:5px;color:#254d3a}
 .result-body>.metric:nth-child(2) b{font-size:var(--title);font-weight:700}
 @container(max-width:525px){.view-bar{gap:3px;padding-inline:8px}.view-tabs button{font-size:var(--small);padding-inline:6px}.view-bar .meter{display:none}.view-bar .layout-button{margin-left:auto}.tool-bench{padding:5px 8px;gap:4px 8px}.tool-bench button{padding:4px 6px}}

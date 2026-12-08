@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#102327">
+  <title>离子阱 · 双视角配准</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="./case.css">
+  <script type="importmap">{"imports":{"three":"../vendor/build/three.module.min.js"}}</script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span><h1>离子阱</h1><span class="brand-detail">双视角配准</span></div>
+    <div class="header-actions"><label class="case-file">打开本机案例包<input id="case-file" type="file" accept=".zip"></label><button id="export-case" class="primary" disabled>导出配准数据</button></div>
+  </header>
+  <nav id="panel-tabs" aria-label="工作区面板" hidden><button data-panel="inspector">装配模型</button><button data-panel="viewer">实拍照片</button></nav>
+  <main id="workspace">
+    <section id="inspector" class="panel">
+      <header class="panel-bar" data-drag="inspector" draggable="true"><span class="grip">⠿</span><h2>装配模型</h2><button class="layout-button">布局</button></header>
+      <div class="cad-tools"><button id="fit-model">适应模型</button><button data-orientation="front">正视</button><button data-orientation="side">侧视</button><button data-orientation="top">俯视</button></div>
+      <div class="cad-tools" id="part-tools" hidden><select id="part" aria-label="显示零件"></select><label><input type="checkbox" id="glass" checked>显示玻璃</label></div>
+      <div id="cad-stage" aria-label="可旋转的 CAD 装配模型"><span id="cad-empty">打开案例包以载入离子阱模型与两张实拍照片。</span></div>
+      <form id="cad-coordinate" hidden><span>STEP 坐标（mm）</span><label>X<input required type="number" step="any"></label><label>Y<input required type="number" step="any"></label><label>Z<input required type="number" step="any"></label><button>选取坐标</button></form>
+      <div id="model-info">STEP 尺寸与坐标使用毫米</div>
+    </section>
+    <div id="divider" role="separator" tabindex="0" aria-label="调整面板尺寸"></div>
+    <section id="viewer" class="panel">
+      <header class="panel-bar" data-drag="viewer" draggable="true"><span class="grip">⠿</span><h2>实拍照片</h2><button class="layout-button">布局</button></header>
+      <div class="photo-bar"><nav id="photo-tabs" aria-label="拍摄视角"></nav><div id="photo-zoom" hidden><button id="zoom-out" aria-label="缩小照片">−</button><button id="zoom-home" aria-label="恢复完整照片">1×</button><button id="zoom-in" aria-label="放大照片">＋</button></div></div>
+      <div id="photo-area"><div id="image-plane" hidden><img id="photo" alt="当前相机原照" draggable="false"><div id="cad-overlay"></div><div id="photo-marks"></div></div></div>
+      <div id="case-inspector" hidden>
+        <p id="physical"></p>
+        <p id="spot-position"></p>
+        <div class="case-row"><button id="overlay-orbit">按模型当前方向叠加</button><button id="show-fit" hidden>查看求解投影</button><button id="hide-overlay" hidden>隐藏叠加</button><label id="alpha-control" hidden>模型不透明度<input id="alpha" type="range" min="0" max="100" value="52"></label><label id="scale-control" hidden>手工缩放<input id="overlay-scale" type="range" min="0.1" max="4" step=".01" value="1"></label></div>
+        <p id="overlay-state"></p>
+        <div class="case-row"><button id="pair-mode" aria-pressed="false">标记对应点</button><button id="use-spot" disabled>使用亮斑像素</button><button id="register">求解相机</button></div>
+        <p id="pick-hint" aria-live="polite"></p>
+        <details id="points-panel"><summary id="points-summary">对应点与视场角</summary>
+          <label class="case-lens">已知水平视场角（°）<input id="fov" type="number" placeholder="未知，随姿态拟合" min="1" max="179" step="any"></label>
+          <p>选择孔中心、台阶边角等固定细节。至少标记 8 处，分布在不同深度与画面位置。</p>
+          <ol id="pairs"></ol>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer><output id="case-status" role="status">请选择本机案例包。</output></footer>
+  <dialog id="layout-dialog"><form method="dialog"><h2>面板布局</h2><label>模型面板位置<select id="layout-choice"><option value="left">左侧</option><option value="right">右侧</option><option value="top">上方</option><option value="bottom">下方</option><option value="tabs">选项卡</option></select></label><div class="dialog-actions"><button type="button" id="layout-reset">恢复默认布局</button><button class="primary">完成</button></div></form></dialog>
+  <script type="module" src="./viewer.js"></script>
+</body>
+</html>

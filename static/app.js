@@ -1,6 +1,9 @@
 import { SceneViewport } from "./viewport.js";
 import { MatchView } from "./match-view.js";
 import { PhotoViews } from "./photo-views.js";
+import { manualCameraSnapshot } from "./manual-points.js";
+import { aimCameraAtReference } from "./manual-geometry.js";
+import { openReferenceLayout } from "./reference-layout.js";
 import { setupLayout, showPanel } from "./layout.js";
 import { api, exportUrl, imageUrl, initializeBackend, photoTypes } from "./backend.js";
 
@@ -12,6 +15,8 @@ let editingAngles = true, upload = null;
 let matchView, photoViews, failure = null, viewerPage = "model", displayMode = "surface", pickMode = "orbit";
 let freeView = "perspective";
 const emptyPoints = [];
+const referenceOrigin = [{xyz:[0, 0, 0], rgb:[255, 200, 84], referenceOrigin:true}];
+let geometryCache;
 const pendingRuns = new Set();
 let message = "", errorMessage = false;
 const rad = Math.PI / 180;
@@ -49,7 +54,11 @@ function status() {
   const uploaded = project?.cameras.filter(c => c.image).length || 0;
   node.textContent = message || (result ? count(result.summary.pointCount) + " 个空间点 · " + result.summary.reconstruction.stats.usedCameras + " 台相机参与重建" :
     uploaded + " 张照片 · " + (uploaded < 2 ? "至少需要两个不同视角" : "可以开始重建"));
-  node.classList.toggle("error", errorMessage);
+  if (viewerPage === "reference" && project?.referenceLayout) {
+    const placed = project.referenceLayout.placements.filter(p => p.position).length;
+    node.textContent = "手工参考摆位 · " + placed + " / " + project.referenceLayout.placements.length + " 台相机已填写三维位置";
+  }
+  node.classList.toggle("error", errorMessage && viewerPage !== "reference");
   const running = pendingRuns.has(project?.id);
   $("#run").disabled = !project || running || !!upload || uploaded < 2 || uploaded !== project.cameras.length;
   $("#run").lastChild.textContent = running ? "重建中…" : "开始重建";
@@ -59,35 +68,107 @@ function status() {
   else link.removeAttribute("href");
 }
 
-function updateView() {
+function effectiveCameras() {
   const poses = new Map(result?.effectiveCameras?.map(p => [p.id, p]));
-  const cameras = project.cameras.map(c => poses.has(c.id) ? {...c, ...poses.get(c.id)} : c);
+  return project.cameras.map(c => poses.has(c.id) ? {...c, ...poses.get(c.id)} : c);
+}
+
+function currentManualPoints(cameras = effectiveCameras()) {
+  const byId = new Map(cameras.map(c => [c.id, c]));
+  return (project.manualPoints || []).filter(p => p.observations.every(o => byId.get(o.cameraId)?.image === o.image))
+    .map(p => {
+      if (!p.calculation) return p;
+      const current = p.observations.map(o => manualCameraSnapshot(byId.get(o.cameraId)));
+      return JSON.stringify(current) === JSON.stringify(p.calculation.cameras) ? p : {...p, calculation:null};
+    });
+}
+
+function scenePoints(cameras) {
+  if (geometryCache?.project === project && geometryCache.rev === project.rev
+      && geometryCache.manual === project.manualPoints && geometryCache.result === result) return geometryCache.points;
+  const manual = currentManualPoints(cameras).filter(p => p.calculation?.result.ok)
+    .map(p => ({xyz:p.calculation.result.xyz, rgb:[255, 199, 84], manualNumber:p.number}));
+  const auto = result?.points || emptyPoints;
+  const points = manual.length ? [...auto, ...manual] : auto;
+  geometryCache = {project, rev:project.rev, manual:project.manualPoints, result, points};
+  return points;
+}
+
+function referenceRecord() {
+  return project?.manualPoints?.find(p => p.id === project.referenceLayout?.recordId);
+}
+
+function referenceCameras() {
+  const record = referenceRecord();
+  if (!record) return [];
+  return project.referenceLayout.placements.filter(p => p.position).map(p => {
+    const c = project.cameras.find(c => c.id === p.cameraId);
+    const uv = record.observations.find(o => o.cameraId === c.id).uv;
+    const camera = {...c, position:p.position, target:c.target.map((v,i) => v - c.position[i] + p.position[i]),
+      intrinsic:null, fov:p.fov, fovAxis:"horizontal", referencePoint:[0,0,0]};
+    if (p.fov == null) return {...camera, target:[0,0,0], fovUnknown:true};
+    const aimed = aimCameraAtReference(camera, uv);
+    if (!aimed.ok) throw new Error(aimed.reason);
+    return {...camera, target:aimed.target, roll:aimed.roll};
+  });
+}
+
+function editReference(record) {
+  openReferenceLayout({record, cameras:record.observations.map(o => project.cameras.find(c => c.id === o.cameraId)),
+    previous:project.referenceLayout, onSave:layout => {
+      project.referenceLayout = layout; persist(); chooseView("reference"); showPanel("viewer"); viewport?.fit();
+    }});
+}
+
+function updateView(refreshMatches = true) {
+  $("#reference-view-tab").hidden = !referenceRecord();
+  if (viewerPage === "reference") {
+    const layout = project.referenceLayout;
+    $("#reference-details").replaceChildren(...layout.placements.map(p => {
+      const name = project.cameras.find(c => c.id === p.cameraId).name;
+      const distance = p.distanceMeters ?? (p.position ? Math.hypot(...p.position) : null);
+      const details = [name,p.position ? "已填写位置" : "位置待填",distance == null ? null : "距原点约 " + rounded(distance*100) + " cm",
+        p.fov == null ? "视场角未知" : "水平视场角 " + p.fov + "°",p.note].filter(Boolean);
+      return el("p",{},details.join(" · "));
+    }));
+    viewport?.update(referenceCameras(), referenceOrigin, selected);
+    viewport?.setDisplayMode("points");
+    return;
+  }
+  const cameras = effectiveCameras();
   photoViews?.update(cameras, selected);
-  viewport?.update(cameras, result?.points || emptyPoints, selected, result?.surface);
+  viewport?.update(cameras, scenePoints(cameras), selected, result?.surface);
   refreshTools();
-  if (viewerPage === "matches") updateMatches();
+  if (refreshMatches && viewerPage === "matches") updateMatches();
 }
 
 function updateMatches() {
-  matchView.update(project.cameras, failure?.diagnostics || result?.summary.reconstruction.diagnostics || null, selected);
+  matchView.update(effectiveCameras(), failure?.diagnostics || result?.summary.reconstruction.diagnostics || null, selected);
 }
 
 function chooseView(page) {
   viewerPage = page;
-  const matches = page === "matches";
+  const matches = page === "matches", reference = page === "reference";
   $("#model-stage").hidden = matches;
-  $("#model-tools").hidden = matches;
-  $("#photo-tools").hidden = matches || !viewport;
+  $("#model-tools").hidden = page !== "model";
+  $("#photo-tools").hidden = page !== "model" || !viewport;
+  $("#reference-tools").hidden = !reference;
+  $("#fit-cloud").hidden = $("#place").hidden = $(".map-key").hidden = reference;
   $("#match-stage").hidden = !matches;
-  $("#model-view-tab").setAttribute("aria-pressed", String(!matches));
+  $("#model-view-tab").setAttribute("aria-pressed", String(page === "model"));
+  $("#reference-view-tab").setAttribute("aria-pressed", String(reference));
   $("#match-view-tab").setAttribute("aria-pressed", String(matches));
   $("#viewer .nav-help").hidden = matches;
-  if (matches) { setPlace(false); viewport?.setPhotoView(null); updateMatches(); }
+  if (matches || reference) { setPlace(false); viewport?.setPhotoView(null); }
+  if (reference) { pickMode = "orbit"; viewport?.setPickMode("orbit"); }
+  if (matches) updateMatches();
+  else updateView(false);
+  status();
 }
 
 function refreshTools() {
   const hasSurface = !!result?.surface?.triangleCount;
-  const hasPoints = !!result?.points?.length;
+  const hasPoints = !!geometryCache?.points.length;
   const show = hasSurface && displayMode === "surface" ? "surface" : "points";
   viewport?.setDisplayMode(show);
   for (const b of document.querySelectorAll("[data-display]")) {
@@ -275,9 +356,18 @@ function renderEditor(expand = false) {
     detail, button("移除此相机", () => {
       if (!confirm("从当前场景移除“" + c.name + "”？")) return;
       project.cameras = project.cameras.filter(cam => cam.id !== c.id);
+      discardCameraMarks(project, c.id);
       selected = project.cameras[0]?.id || null;
       invalidate(true);
     }, {class:"danger"})));
+}
+
+function discardCameraMarks(owner, cameraId) {
+  if (owner.manualPoints) owner.manualPoints = owner.manualPoints.filter(p => !p.observations.some(o => o.cameraId === cameraId));
+  if (owner.referenceLayout && !owner.manualPoints?.some(p => p.id === owner.referenceLayout.recordId)) {
+    delete owner.referenceLayout;
+    if (owner === project && viewerPage === "reference") chooseView("model");
+  }
 }
 
 async function uploadPhoto(camera, file) {
@@ -289,6 +379,7 @@ async function uploadPhoto(camera, file) {
     if (file.size > 40 * 1024 * 1024) throw new Error("单张照片最大 40 MB。");
     const data = await api("/api/photo", {method:"POST",body:file});
     if (!owner.cameras.includes(camera)) return;
+    if (camera.image !== data.image) discardCameraMarks(owner, camera.id);
     if (camera.intrinsic && (camera.width !== data.width || camera.height !== data.height)) delete camera.intrinsic;
     Object.assign(camera,data,{filename:file.name});
     if (project === owner) invalidate(true);
@@ -314,7 +405,7 @@ function pane(results) {
   $("#result-pane").hidden = !results; $("#camera-pane").hidden = results;
 }
 
-function renderResults() {
+function renderAutomaticResults() {
   const panel = $("#result-pane");
   if (failure) {
     const diagnostics = failure.diagnostics;
@@ -351,6 +442,33 @@ function renderResults() {
       el("p",{class:"metric-axis"},axis + "　" + rounded(s.bounds.min[i]) + " 至 " + rounded(s.bounds.max[i])))),
     el("h3",{},"用于大模型"),el("p",{},"导出场景包后，先读取 summary.json 和 scene.json。按相机编号查阅照片，再用 points.jsonl 追溯每个空间点的来源像素。"),
     el("a",{class:"button",href:exportUrl(result.id),download:"camera-scene.zip"},"下载照片、点云与场景数据")));
+}
+
+function downloadManualPoints() {
+  const cameras = effectiveCameras();
+  const data = {name:project.name, schemaVersion:1, unit:"meter", pixels:"top-left pixel center (0,0), u right, v down",
+    world:"right-handed, +Y up, default view direction -Z",
+    cameras:cameras.map(({id,image,name,filename,width,height}) => ({id,image,name,filename,width,height})),
+    manualPoints:currentManualPoints(cameras)};
+  if (referenceRecord()) data.referenceLayout = {...project.referenceLayout, origin:[0,0,0],
+    axisDefinition:"X right, Y up, Z toward viewer; positions and distances in meters; horizontal FOV in degrees, null if unknown",
+    estimatedViews:referenceCameras().filter(c => !c.fovUnknown).map(manualCameraSnapshot)};
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:"application/json"}));
+  const link = el("a", {href:url, download:"manual-points.json"});
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function renderResults() {
+  renderAutomaticResults();
+  const manual = currentManualPoints();
+  if (!manual.length) return;
+  const valid = manual.filter(p => p.calculation?.result.ok).length;
+  const inspect = () => { chooseView("model"); showPanel("viewer"); viewport?.fit(); };
+  $("#result-pane").append(el("section",{class:"result-body manual-summary"},el("h3",{},"手工对应点"),
+    el("p",{},manual.length + " 组像素观测 · " + valid + " 个通过几何检验的空间点"),
+    el("div",{class:"result-links"},valid ? button("查看手工空间点", inspect) : null,
+      button("下载手工观测 JSON", downloadManualPoints))));
 }
 
 function projectMenu() {
@@ -448,7 +566,12 @@ async function start() {
   startViewport();
   photoViews = new PhotoViews({strip:$("#photo-strip"), overlay:$("#photo-overlay"), imageUrl,
     onSelect:id => { setPlace(false); viewport?.setPhotoView(id); }});
-  matchView = new MatchView($("#match-stage"), {imageUrl,onEditCamera:id => selectCamera(id,true)});
+  matchView = new MatchView($("#match-stage"), {imageUrl,onEditCamera:id => selectCamera(id,true),
+    getManualPoints:currentManualPoints, onUseOrigin:editReference, onManualChange:points => {
+      project.manualPoints = points;
+      if (!referenceRecord()) delete project.referenceLayout;
+      persist(); updateView(false); renderResults();
+    }});
   await initializeBackend(saved.projects);
   $("#new").onclick = () => { $("#new-dialog").showModal(); $("#project-name").select(); };
   $("#new-form").onsubmit = event => {
@@ -468,6 +591,9 @@ async function start() {
   $("#pose-mode").onchange = event => { project.poseMode = event.target.value; invalidate(); };
   $("#model-view-tab").onclick = () => chooseView("model");
   $("#match-view-tab").onclick = () => chooseView("matches");
+  $("#reference-view-tab").onclick = () => { chooseView("reference"); viewport?.fit(); };
+  $("#edit-reference").onclick = () => editReference(referenceRecord());
+  $("#download-reference").onclick = downloadManualPoints;
   $("#fit-cloud").onclick = () => viewport.fitCloud();
   $("#clear-selection").onclick = () => viewport.clearSelection();
   $("#point-size").onchange = event => viewport.setPointSize(Number(event.target.value));

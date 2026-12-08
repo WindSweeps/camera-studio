@@ -17,6 +17,7 @@ VERSION = "0.29.4"
 BASE = f"https://cdn.jsdelivr.net/pyodide/v{VERSION}/full/"
 CACHE = ROOT / ".scratch" / ("pyodide-" + VERSION)
 SAMPLE_ID = "middlebury-sample-v1"
+CASE_VIEWER_FILES = ("index.html", "case.css", "model.js", "spot.js", "viewer.js", "register-worker.js", "registration.py")
 
 
 def fetch_asset(name, digest=None, url=None):
@@ -65,6 +66,10 @@ def build(destination):
     for asset in assets:
         shutil.copy2(asset, runtime / asset.name)
     shutil.copytree(ROOT / "static", destination, dirs_exist_ok=True)
+    case_viewer = destination / "iontrap"
+    case_viewer.mkdir(exist_ok=True)
+    for filename in CASE_VIEWER_FILES:
+        shutil.copy2(ROOT / "case_viewer" / filename, case_viewer / filename)
     for filename in ["backend.js", "worker.js", "worker_bridge.py"]:
         shutil.copy2(ROOT / "browser" / filename, destination / filename)
     for filename in ["reconstruction.py", "dense.py", "pose_recovery.py", "scene_data.py", "surface.py"]:

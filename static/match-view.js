@@ -1,3 +1,5 @@
+import { mountManualPoints } from './manual-points.js';
+
 const number = new Intl.NumberFormat('zh-CN');
 const decimal = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 1});
 const ns = 'http://www.w3.org/2000/svg';
@@ -56,10 +58,13 @@ function pairedPhotos(cameras, diagnostics) {
 }
 
 export class MatchView {
-  constructor(container, {imageUrl, onEditCamera}) {
+  constructor(container, {imageUrl, onEditCamera, getManualPoints, onManualChange, onUseOrigin}) {
     this.container = container;
     this.imageUrl = imageUrl;
     this.onEditCamera = onEditCamera;
+    this.getManualPoints = getManualPoints;
+    this.onManualChange = onManualChange;
+    this.onUseOrigin = onUseOrigin;
     this.container.classList.add('match-view');
     this.resize = new ResizeObserver(() => this.draw());
     this.resize.observe(container);
@@ -81,6 +86,8 @@ export class MatchView {
       index = this.pairs.indexOf(best);
     }
     if (this.board) this.resize.unobserve(this.board);
+    this.manual?.destroy();
+    this.manual = null;
     this.board = null;
     this.pair = null;
     this.container.replaceChildren();
@@ -125,6 +132,7 @@ export class MatchView {
   }
 
   showPair(index) {
+    this.manual?.destroy();
     if (this.board) this.resize.unobserve(this.board);
     this.pair = this.pairs[index];
     this.pairSelect.value = String(index);
@@ -191,6 +199,9 @@ export class MatchView {
     this.board.append(this.overlay);
     this.body.append(this.board);
     this.resize.observe(this.board);
+    this.manual = mountManualPoints({board:this.board, cameras:[left, right],
+      points:this.getManualPoints(), onChange:this.onManualChange, onUseOrigin:this.onUseOrigin,
+      poseLabel:this.diagnostics?.poseSource === 'recovered' ? '照片校正后的相机参数' : '输入的相机参数'});
     if (!this.samples.length) {
       let message = '开始重建后，这里会显示两张照片之间的对应点。';
       if (data && !Array.isArray(data.samples)) message = '这次重建没有保存像素坐标。请再次开始重建以查看匹配连线。';

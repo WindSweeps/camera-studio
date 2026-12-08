@@ -8,6 +8,8 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./match-view.css">
+  <link rel="stylesheet" href="./manual-points.css">
+  <link rel="stylesheet" href="./reference-layout.css">
   <link rel="stylesheet" href="./photo-views.css">
   <script type="importmap">{"imports":{"three":"./vendor/build/three.module.min.js","three/addons/controls/OrbitControls.js":"./vendor/examples/jsm/controls/OrbitControls.js"}}</script>
 </head>
@@ -17,6 +19,7 @@
     <div class="project-bar">
       <select id="projects" aria-label="切换场景"></select>
       <button id="new" class="quiet">新建场景</button>
+      <a class="button" href="https://windsweeps.github.io/camera-studio/iontrap/">离子阱案例</a>
     </div>
     <div class="header-actions"><a id="export" class="button" download="camera-scene.zip" aria-disabled="true">导出场景包</a><button id="run" class="primary" disabled><span class="play" aria-hidden="true"></span>开始重建</button></div>
   </header>
@@ -37,13 +40,14 @@
     <div id="divider" role="separator" aria-label="调整面板尺寸" tabindex="0" aria-orientation="vertical" aria-valuemin="18" aria-valuemax="70" aria-valuenow="30"></div>
     <section id="viewer" class="panel">
       <div class="panel-bar view-bar" draggable="true" data-drag="viewer"><span class="grip" aria-hidden="true">⠿</span>
-        <nav class="view-tabs" aria-label="视图区内容"><button id="model-view-tab" aria-pressed="true">三维模型</button><button id="match-view-tab" aria-pressed="false">照片匹配</button></nav>
+        <nav class="view-tabs" aria-label="视图区内容"><button id="model-view-tab" aria-pressed="true">三维模型</button><button id="match-view-tab" aria-pressed="false">照片匹配</button><button id="reference-view-tab" aria-pressed="false" hidden>相机摆位</button></nav>
         <span class="meter">米 · Y 轴向上</span><button class="layout-button" title="调整面板布局" aria-label="调整三维视图布局">布局</button></div>
       <div id="model-tools" class="tool-bench" aria-label="模型工具">
         <div class="tool-group" aria-label="模型显示"><button data-display="surface" aria-pressed="true">照片表面</button><button data-display="points" aria-pressed="false">点云</button></div>
         <label id="point-style" hidden>点径<select id="point-size"><option value="0">自动</option><option value="2">2 px</option><option value="4">4 px</option><option value="8">8 px</option></select></label>
         <div class="tool-group" aria-label="空间测量"><button data-pick="orbit" aria-pressed="true">观察</button><button data-pick="inspect" aria-pressed="false">取点</button><button data-pick="measure" aria-pressed="false">测距</button></div>
       </div>
+      <div id="reference-tools" class="tool-bench" hidden><button id="edit-reference">编辑相机摆位</button><button id="download-reference">下载观测 JSON</button><div id="reference-details"></div></div>
       <div class="stage" id="model-stage">
         <div id="viewport" aria-label="三维模型、点云和相机位置"></div>
         <div id="photo-overlay" aria-hidden="true"></div>

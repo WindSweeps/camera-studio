@@ -1,0 +1,71 @@
+.mp-toolbar, .mp-actions, .mp-record-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 12px;
+}
+.mp-toolbar .mp-toggle[aria-pressed="true"], .mp-form .mp-save:not(:disabled) {
+  border-color: #acd9bd;
+  background: #c2e2c9;
+  color: #15352b;
+}
+.mp-instruction, .mp-source, .mp-record-result {color: var(--mv-muted);}
+.mp-form, .mp-collection {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--mv-line);
+}
+.mp-fields {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;}
+.mp-fieldset {min-width: 0; margin: 0; padding: 0; border: 0;}
+.mp-fieldset legend {padding: 0 0 4px; color: #e5eee8; font-weight: 650; overflow-wrap: anywhere;}
+.mp-uv {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;}
+.mp-uv label {display: grid; gap: 3px; min-width: 0; color: var(--mv-muted);}
+.mp-uv input {
+  width: 100%;
+  border-color: #637974;
+  background: #1d2f33;
+  color: #edf4f0;
+  font-variant-numeric: tabular-nums;
+}
+.mp-choice {display: flex; align-items: start; width: fit-content; gap: 7px; cursor: pointer;}
+.mp-choice input {flex: none; margin: .25em 0 0; accent-color: #a6edbb;}
+.mp-readout, .mp-coords {color: #dcece2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;}
+.mp-warning {color: var(--mv-reject);}
+.mp-list {display: grid; gap: 6px; list-style: none; padding: 0; margin: 0;}
+.mp-record {display: grid; gap: 3px; padding: 8px 0; border-bottom: 1px solid var(--mv-line);}
+.mp-record-head {gap: 6px;}
+.mp-record-head strong {margin-right: auto;}
+.mp-record-head button {min-height: 30px;}
+.mp-selecting .mv-overlay {visibility: hidden;}
+.mp-selecting .mv-frame {cursor: crosshair;}
+.mp-marks {position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden;}
+.mp-mark {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border: 2px solid #98edc5;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #16322c, inset 0 0 0 1px #16322c;
+  transform: translate(-50%, -50%);
+}
+.mp-mark::after {
+  content: attr(data-label);
+  position: absolute;
+  left: 10px;
+  top: -8px;
+  padding: 0 3px;
+  background: #142825;
+  color: #e7faed;
+  border-radius: 2px;
+  white-space: nowrap;
+  font-size: var(--small);
+}
+.mp-draft {border-color: #ffe0a1; width: 13px; height: 13px;}
+.mp-draft::after {background: #41331f; color: #fff0d7;}
+@container matches (max-width: 525px) {
+  .mp-fields {grid-template-columns: minmax(0, 1fr);}
+  .mp-toolbar {align-items: start;}
+  .mp-toolbar .mp-instruction {flex: 1 1 160px;}
+}

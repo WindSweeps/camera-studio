@@ -1,0 +1,44 @@
+dialog.reference-layout {
+  width: min(42rem, calc(100vw - 28px));
+  max-width: calc(100vw - 28px);
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.reference-layout .rl-form {gap: 0;}
+.rl-heading {display: grid; gap: 6px; padding: 18px 20px 12px;}
+.rl-heading h2 {margin: 0; font-size: var(--body); line-height: 1.45;}
+.rl-intro, .rl-pixel, .rl-error {margin: 0; color: var(--muted); font-size: var(--small); line-height: 1.5;}
+.rl-inputs {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 4px 20px 18px;}
+.rl-camera {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.rl-camera legend {max-width: 100%; padding: 0 6px 0 0; font-size: var(--small); font-weight: 700; overflow-wrap: anywhere;}
+.rl-camera label {align-content: end; min-width: 0;}
+.rl-xyz, .rl-measures {display: grid; gap: 6px; grid-template-columns: repeat(3, minmax(0, 1fr));}
+.rl-measures {grid-template-columns: repeat(2, minmax(0, 1fr));}
+.rl-camera input {font-variant-numeric: tabular-nums;}
+.rl-camera input[aria-invalid="true"] {border-color: #9d3228;}
+.rl-error {color: #852b22;}
+.reference-layout .dialog-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+@media (max-width: 640px) {
+  .rl-inputs {grid-template-columns: minmax(0, 1fr); gap: 14px;}
+  .rl-heading {padding: 14px 14px 10px;}
+  .rl-inputs {padding-inline: 14px;}
+  .reference-layout .dialog-actions {padding-inline: 14px;}
+}

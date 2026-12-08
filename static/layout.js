@@ -9,7 +9,7 @@ export function showPanel(id) {
   activatePanel?.(id);
 }
 
-export function setupLayout() {
+export function setupLayout({storagePrefix='camera-studio',panelLabel='场景设置',widthShare}={}) {
   if (activatePanel) return;
   const workspace = byId('workspace');
   const divider = byId('divider');
@@ -19,7 +19,7 @@ export function setupLayout() {
   const dialog = byId('layout-dialog');
   const choice = byId('layout-choice');
   const narrow = matchMedia('(max-width: 620px)');
-  const key = name => `camera-studio.layout.${narrow.matches ? 'narrow' : 'wide'}.${name}`;
+  const key = name => `${storagePrefix}.layout.${narrow.matches ? 'narrow' : 'wide'}.${name}`;
   const read = name => localStorage.getItem(key(name));
   const save = (name, value) => localStorage.setItem(key(name), value);
   let layout, active, share, dragging;
@@ -40,7 +40,7 @@ export function setupLayout() {
     divider.setAttribute('aria-valuemin', min);
     divider.setAttribute('aria-valuemax', max);
     divider.setAttribute('aria-valuenow', Math.round(share));
-    divider.setAttribute('aria-valuetext', `场景设置占 ${Math.round(share)}%`);
+    divider.setAttribute('aria-valuetext', `${panelLabel}占 ${Math.round(share)}%`);
   }
 
   function reflectPanels() {
@@ -78,7 +78,7 @@ export function setupLayout() {
     choice.value = mode;
     divider.setAttribute('aria-orientation', horizontal() ? 'vertical' : 'horizontal');
     const storedShare = Number(read(sizeKey()));
-    setShare(storedShare > 0 ? storedShare : horizontal() ? (workspace.clientWidth < 901 ? 36 : 31) : 42);
+    setShare(storedShare > 0 ? storedShare : horizontal() ? (widthShare ?? (workspace.clientWidth < 901 ? 36 : 31)) : 42);
     reflectPanels();
   }
 
@@ -126,7 +126,7 @@ export function setupLayout() {
   });
   byId('layout-reset').addEventListener('click', () => {
     for (const category of ['wide', 'narrow']) {
-      for (const item of ['active', 'mode', 'width', 'height']) localStorage.removeItem(`camera-studio.layout.${category}.${item}`);
+      for (const item of ['active', 'mode', 'width', 'height']) localStorage.removeItem(`${storagePrefix}.layout.${category}.${item}`);
     }
     restore();
     dialog.close();
