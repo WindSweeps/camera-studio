@@ -1,4 +1,6 @@
 import { SceneViewport } from "./viewport.js";
+import { MatchView } from "./match-view.js";
+import { PhotoViews } from "./photo-views.js";
 import { setupLayout, showPanel } from "./layout.js";
 import { api, exportUrl, imageUrl, initializeBackend, photoTypes } from "./backend.js";
 
@@ -7,6 +9,9 @@ const storageKey = "shichang.projects.v1";
 const saved = JSON.parse(localStorage.getItem(storageKey) || '{"projects":[],"active":null}');
 let project, result = null, selected = null, viewport, placeMode = false, gridVisible = true;
 let editingAngles = true, upload = null;
+let matchView, photoViews, failure = null, viewerPage = "model", displayMode = "surface", pickMode = "orbit";
+let freeView = "perspective";
+const emptyPoints = [];
 const pendingRuns = new Set();
 let message = "", errorMessage = false;
 const rad = Math.PI / 180;
@@ -55,13 +60,68 @@ function status() {
 }
 
 function updateView() {
-  viewport?.update(project.cameras, result?.points || [], selected);
+  const poses = new Map(result?.effectiveCameras?.map(p => [p.id, p]));
+  const cameras = project.cameras.map(c => poses.has(c.id) ? {...c, ...poses.get(c.id)} : c);
+  photoViews?.update(cameras, selected);
+  viewport?.update(cameras, result?.points || emptyPoints, selected, result?.surface);
+  refreshTools();
+  if (viewerPage === "matches") updateMatches();
+}
+
+function updateMatches() {
+  matchView.update(project.cameras, failure?.diagnostics || result?.summary.reconstruction.diagnostics || null, selected);
+}
+
+function chooseView(page) {
+  viewerPage = page;
+  const matches = page === "matches";
+  $("#model-stage").hidden = matches;
+  $("#model-tools").hidden = matches;
+  $("#photo-tools").hidden = matches || !viewport;
+  $("#match-stage").hidden = !matches;
+  $("#model-view-tab").setAttribute("aria-pressed", String(!matches));
+  $("#match-view-tab").setAttribute("aria-pressed", String(matches));
+  $("#viewer .nav-help").hidden = matches;
+  if (matches) { setPlace(false); viewport?.setPhotoView(null); updateMatches(); }
+}
+
+function refreshTools() {
+  const hasSurface = !!result?.surface?.triangleCount;
+  const hasPoints = !!result?.points?.length;
+  const show = hasSurface && displayMode === "surface" ? "surface" : "points";
+  viewport?.setDisplayMode(show);
+  for (const b of document.querySelectorAll("[data-display]")) {
+    b.disabled = !viewport || (b.dataset.display === "surface" ? !hasSurface : !hasPoints);
+    b.setAttribute("aria-pressed", String(hasPoints && show === b.dataset.display));
+  }
+  for (const b of document.querySelectorAll("[data-pick]")) {
+    b.disabled = !viewport || (!hasPoints && b.dataset.pick !== "orbit");
+    b.setAttribute("aria-pressed", String((hasPoints ? pickMode : "orbit") === b.dataset.pick));
+  }
+  $("#fit-cloud").disabled = !viewport || !hasPoints;
+  $("#point-style").hidden = !hasPoints || show !== "points";
+  if (!hasPoints && pickMode !== "orbit") {
+    pickMode = "orbit";
+    viewport?.setPickMode(pickMode);
+  }
+}
+
+function selectionChanged({mode, points, distanceMeters}) {
+  const measure = mode === "measure";
+  $("#point-readout").hidden = mode === "orbit" || placeMode;
+  $("#clear-selection").hidden = !points.length;
+  const lines = points.map((p, i) => (measure ? ["A","B"][i] : "坐标") + "　" +
+    p.xyz.map((v,j) => ["X","Y","Z"][j] + " " + rounded(v)).join("　") + " m");
+  if (distanceMeters != null) lines.push("两点距离　" + rounded(distanceMeters) + " m");
+  else if (mode !== "orbit") lines.push(measure ? (points.length ? "选择终点 B" : "选择起点 A") : (points.length ? "空间点 " + (points[0].index + 1) : "单击模型上的空间点读取坐标"));
+  $("#point-info").textContent = lines.join("\n");
 }
 
 function invalidate(refreshEditor = false) {
   project.rev++;
   project.resultId = null;
   result = null;
+  failure = null;
   message = "";
   errorMessage = false;
   persist();
@@ -256,6 +316,19 @@ function pane(results) {
 
 function renderResults() {
   const panel = $("#result-pane");
+  if (failure) {
+    const diagnostics = failure.diagnostics;
+    const actions = [button("查看照片匹配", () => { chooseView("matches"); showPanel("viewer"); })];
+    if (diagnostics && project.poseMode === "fixed" && diagnostics.reasonCode === "pose_inconsistent") {
+      actions.push(button("自动校正朝向并重建", () => {
+        project.poseMode = "auto"; $("#pose-mode").value = "auto"; invalidate(); reconstruct(true);
+      }));
+    }
+    panel.replaceChildren(el("div",{class:"result-body"},el("h3",{},"本次重建未完成"),
+      el("p",{class:"error-text"},diagnostics?.advice || failure.message),
+      el("div",{class:"result-links"}, ...actions)));
+    return;
+  }
   if (!result) {
     panel.replaceChildren(el("div",{class:"result-body"},el("h3",{},"尚无重建结果"),
       el("p",{class:"muted"},"为至少两台位置不同的相机导入有重叠区域的照片，然后选择“开始重建”。")));
@@ -265,12 +338,15 @@ function renderResults() {
   const metric = (name, value) => el("div",{class:"metric"},name,el("b",{},value));
   const unused = s.reconstruction.diagnostics.unusedCameraIds;
   const names = id => project.cameras.find(c => c.id === id)?.name || id;
-  panel.replaceChildren(el("div",{class:"result-body"},el("h3",{},"彩色点云"),
+  panel.replaceChildren(el("div",{class:"result-body"},el("h3",{},s.triangleCount ? "照片纹理模型" : "彩色点云"),
+    s.triangleCount ? metric("表面三角形",count(s.triangleCount)) : null,
     metric("空间点",count(s.pointCount)),metric("稠密立体匹配",count(stats.densePoints)),
     metric("特征三角测量",count(stats.sparsePoints)),
     metric("参与重建的相机",stats.usedCameras + " / " + s.cameraCount),
+    metric("重建使用的朝向",s.reconstruction.diagnostics.poseSource === "recovered" ? "照片校正" : "输入姿态"),
     metric("稀疏点重投影误差中位数",stats.medianSparseReprojectionErrorPx.toFixed(2) + " px"),
     unused.length ? el("p",{class:"error-text"},"缺少有效匹配的相机：" + unused.map(names).join("、")) : null,
+    button("核对照片上的匹配点", () => { chooseView("matches"); showPanel("viewer"); }),
     el("div",{},el("h3",{},"坐标范围（米）"),...["X","Y","Z"].map((axis,i) =>
       el("p",{class:"metric-axis"},axis + "　" + rounded(s.bounds.min[i]) + " 至 " + rounded(s.bounds.max[i])))),
     el("h3",{},"用于大模型"),el("p",{},"导出场景包后，先读取 summary.json 和 scene.json。按相机编号查阅照片，再用 points.jsonl 追溯每个空间点的来源像素。"),
@@ -292,14 +368,16 @@ function createProject(data) {
 async function activate(item, autoRun = false) {
   project = item; saved.active = item.id; persist();
   const revision = item.rev;
-  result = null; message = ""; errorMessage = false; selected = item.cameras[0]?.id || null;
+  result = null; failure = null; message = ""; errorMessage = false; selected = item.cameras[0]?.id || null;
+  $("#pose-mode").value = item.poseMode || "auto"; chooseView("model");
   setPlace(false); projectMenu(); renderList(); renderEditor(); renderResults(); updateView(); pane(false); status();
+  if (autoRun) showPanel("viewer");
   viewport?.fit();
   if (item.resultId) {
     try {
       const data = await api("/api/result/" + item.resultId);
       if (project !== item || item.rev !== revision) return;
-      result = data; updateView(); viewport?.fit(); renderResults(); status();
+      result = data; updateView(); viewport?.fitCloud(); renderResults(); status();
     } catch (error) {
       if (project === item && item.rev === revision) { item.resultId=null; persist(); feedback(error.message,true); }
     }
@@ -316,28 +394,47 @@ async function reconstruct(openResult) {
   feedback("正在匹配照片并计算空间坐标…");
   try {
     const data = await api("/api/reconstruct", {method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({name:owner.name,cameras:owner.cameras}),
+      body:JSON.stringify({name:owner.name,cameras:owner.cameras,poseMode:owner.poseMode || "auto"}),
       onStatus:text => { if (project === owner && owner.rev === revision) feedback(text); }});
     if (owner.rev !== revision) return;
     owner.resultId = data.id; persist();
     if (project !== owner) return;
-    result = data; message = ""; errorMessage = false;
-    updateView(); viewport?.fit(); renderResults();
-    if (openResult) pane(true);
-  } catch (error) { if (project === owner && owner.rev === revision) feedback(error.message,true); }
+    result = data; failure = null; message = ""; errorMessage = false;
+    chooseView("model");
+    if (openResult) { pane(true); showPanel("viewer"); }
+    updateView(); viewport?.fitCloud(); renderResults();
+  } catch (error) {
+    if (project === owner && owner.rev === revision) {
+      failure = error;
+      if (error.diagnostics) { chooseView("matches"); showPanel("viewer"); }
+      renderResults(); pane(true);
+      feedback(error.diagnostics ? "本次重建未完成 · 查看照片匹配" : error.message,true);
+    }
+  }
   finally { pendingRuns.delete(owner.id); status(); }
 }
 
 function setPlace(value) {
   placeMode = value; viewport?.setPlaceMode(value);
+  if (value && pickMode !== "orbit") {
+    pickMode = "orbit"; viewport?.setPickMode("orbit"); refreshTools();
+  }
   $("#place").setAttribute("aria-pressed",String(value));
   const msg = $("#canvas-msg");
   msg.hidden = !value; msg.textContent = value ? "在网格上单击放置相机，按 Esc 取消。" : "";
 }
 
+function photoViewChanged(view) {
+  photoViews?.setView(view);
+  for (const button of document.querySelectorAll("[data-view]")) {
+    button.setAttribute("aria-pressed", String(!view.cameraId && button.dataset.view === freeView));
+  }
+}
+
 function startViewport() {
   try {
-    viewport = new SceneViewport($("#viewport"), {onSelect:id => selectCamera(id,true), onPlace:pos => addCamera(pos)});
+    viewport = new SceneViewport($("#viewport"), {onSelect:id => selectCamera(id,true), onPlace:pos => addCamera(pos),
+      onSelection:selectionChanged, onPhotoViewChange:photoViewChanged, imageUrl});
   } catch (error) {
     const msg = el("p",{class:"viewport-error"},"三维视图需要 WebGL 2。请在浏览器启用硬件加速后重新打开。");
     $("#viewport").append(msg);
@@ -349,13 +446,16 @@ function startViewport() {
 async function start() {
   setupLayout();
   startViewport();
+  photoViews = new PhotoViews({strip:$("#photo-strip"), overlay:$("#photo-overlay"), imageUrl,
+    onSelect:id => { setPlace(false); viewport?.setPhotoView(id); }});
+  matchView = new MatchView($("#match-stage"), {imageUrl,onEditCamera:id => selectCamera(id,true)});
   await initializeBackend(saved.projects);
   $("#new").onclick = () => { $("#new-dialog").showModal(); $("#project-name").select(); };
   $("#new-form").onsubmit = event => {
     event.preventDefault();
     const name = $("#project-name").value.trim();
     if (!name) return;
-    $("#new-dialog").close(); activate(createProject({name,cameras:[]}));
+    $("#new-dialog").close(); activate(createProject({name,cameras:[]})); showPanel("inspector");
   };
   $("#cancel-new").onclick = () => $("#new-dialog").close();
   $("#projects").onchange = async e => {
@@ -365,6 +465,18 @@ async function start() {
     } catch (error) { feedback(error.message,true); }
   };
   $("#run").onclick = () => reconstruct(true);
+  $("#pose-mode").onchange = event => { project.poseMode = event.target.value; invalidate(); };
+  $("#model-view-tab").onclick = () => chooseView("model");
+  $("#match-view-tab").onclick = () => chooseView("matches");
+  $("#fit-cloud").onclick = () => viewport.fitCloud();
+  $("#clear-selection").onclick = () => viewport.clearSelection();
+  $("#point-size").onchange = event => viewport.setPointSize(Number(event.target.value));
+  for (const b of document.querySelectorAll("[data-display]")) b.onclick = () => {
+    displayMode = b.dataset.display; refreshTools();
+  };
+  for (const b of document.querySelectorAll("[data-pick]")) b.onclick = () => {
+    setPlace(false); pickMode = b.dataset.pick; viewport.setPickMode(pickMode); refreshTools();
+  };
   $("#add").onclick = () => addCamera();
   $("#close-photo").onclick = () => $("#photo-dialog").close();
   $("#result-tab").onclick = () => pane(true); $("#camera-tab").onclick = () => pane(false);
@@ -372,7 +484,8 @@ async function start() {
   $("#place").onclick = () => setPlace(!placeMode);
   $("#grid").onclick = () => { gridVisible=!gridVisible; viewport.toggleGrid(gridVisible); $("#grid").setAttribute("aria-pressed",String(gridVisible)); };
   for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => {
-    viewport.setView(b.dataset.view);
+    freeView = b.dataset.view;
+    viewport.setView(freeView);
     document.querySelectorAll("[data-view]").forEach(node => node.setAttribute("aria-pressed",String(node === b)));
   };
   window.addEventListener("keydown", event => { if (event.key === "Escape") setPlace(false); });

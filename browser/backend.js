@@ -129,7 +129,7 @@ function runWorker(project, images, onStatus) {
       }
       worker.terminate();
       if (data.ok && /^[0-9a-f]{64}$/.test(data.result?.id) && data.zip instanceof ArrayBuffer) resolve(data);
-      else reject(new Error(data.error || "计算程序返回了无效的重建结果。"));
+      else reject(Object.assign(new Error(data.error || "计算程序返回了无效的重建结果。"), {diagnostics: data.diagnostics}));
     };
     worker.onerror = event => {
       worker.terminate();

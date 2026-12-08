@@ -7,6 +7,8 @@
   <title>视场 · 多视角重建</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./match-view.css">
+  <link rel="stylesheet" href="./photo-views.css">
   <script type="importmap">{"imports":{"three":"./vendor/build/three.module.min.js","three/addons/controls/OrbitControls.js":"./vendor/examples/jsm/controls/OrbitControls.js"}}</script>
 </head>
 <body>
@@ -27,19 +29,31 @@
         <div class="section-head"><h3>相机列表 <span id="count" class="count">0</span></h3><button id="add" class="mini">＋ 添加相机</button></div>
         <div id="camera-list"></div>
         <p id="empty-list" class="muted" hidden>添加相机后，为它指定位置和照片。</p>
+        <label class="pose-setting"><span>重建时的朝向</span><select id="pose-mode"><option value="auto">允许照片校正</option><option value="fixed">固定输入姿态</option></select></label>
         <div id="editor"></div>
       </section>
       <section id="result-pane" class="scroll-pane" hidden></section>
     </aside>
     <div id="divider" role="separator" aria-label="调整面板尺寸" tabindex="0" aria-orientation="vertical" aria-valuemin="18" aria-valuemax="70" aria-valuenow="30"></div>
     <section id="viewer" class="panel">
-      <div class="panel-bar view-bar" draggable="true" data-drag="viewer"><span class="grip" aria-hidden="true">⠿</span><h2>三维视图</h2><span class="meter">米 · Y 轴向上</span><button class="layout-button" title="调整面板布局" aria-label="调整三维视图布局">布局</button></div>
-      <div class="stage">
-        <div id="viewport" aria-label="可旋转、缩放的三维点云和相机位置"></div>
-        <div class="view-controls"><div class="segmented" aria-label="观察方向"><button data-view="perspective" aria-pressed="true">透视</button><button data-view="top" aria-pressed="false">俯视</button><button data-view="front" aria-pressed="false">正视</button></div><button id="fit">适应场景</button><button id="grid" aria-pressed="true">网格</button></div>
+      <div class="panel-bar view-bar" draggable="true" data-drag="viewer"><span class="grip" aria-hidden="true">⠿</span>
+        <nav class="view-tabs" aria-label="视图区内容"><button id="model-view-tab" aria-pressed="true">三维模型</button><button id="match-view-tab" aria-pressed="false">照片匹配</button></nav>
+        <span class="meter">米 · Y 轴向上</span><button class="layout-button" title="调整面板布局" aria-label="调整三维视图布局">布局</button></div>
+      <div id="model-tools" class="tool-bench" aria-label="模型工具">
+        <div class="tool-group" aria-label="模型显示"><button data-display="surface" aria-pressed="true">照片表面</button><button data-display="points" aria-pressed="false">点云</button></div>
+        <label id="point-style" hidden>点径<select id="point-size"><option value="0">自动</option><option value="2">2 px</option><option value="4">4 px</option><option value="8">8 px</option></select></label>
+        <div class="tool-group" aria-label="空间测量"><button data-pick="orbit" aria-pressed="true">观察</button><button data-pick="inspect" aria-pressed="false">取点</button><button data-pick="measure" aria-pressed="false">测距</button></div>
+      </div>
+      <div class="stage" id="model-stage">
+        <div id="viewport" aria-label="三维模型、点云和相机位置"></div>
+        <div id="photo-overlay" aria-hidden="true"></div>
+        <div class="view-controls"><div class="segmented" aria-label="观察方向"><button data-view="perspective" aria-pressed="true">透视</button><button data-view="top" aria-pressed="false">俯视</button><button data-view="front" aria-pressed="false">正视</button></div><button id="fit" title="显示全部相机和模型">全景</button><button id="fit-cloud">聚焦模型</button><button id="grid" aria-pressed="true">网格</button></div>
         <div id="canvas-msg" role="status" hidden></div>
+        <div id="point-readout" hidden><output id="point-info" aria-live="polite"></output><button id="clear-selection" hidden>清除选点</button></div>
         <div class="stage-bottom"><span class="map-key"><i></i>相机视锥</span><button id="place" aria-pressed="false">在地面放置相机</button></div>
       </div>
+      <div id="photo-tools"><div id="photo-strip" hidden></div></div>
+      <div id="match-stage" hidden></div>
       <div class="view-footer"><span id="status" role="status">正在打开场景…</span><span class="nav-help">拖动旋转 · 右键平移 · 滚轮缩放</span></div>
     </section>
   </main>

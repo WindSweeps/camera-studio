@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from PIL import Image
+from reconstruction import ReconstructionError
 
 from scene_data import MAX_PIXELS, checked_project, encode, write_scene_archive
 
@@ -48,8 +49,11 @@ def reconstruct_scene(project_json, job_path):
         if any(submitted.get(key, camera[key]) != camera[key] for key in ("width", "height")):
             raise ValueError(camera["name"] + "的照片尺寸已改变，请重新导入照片并核对内参。")
     algorithm = hashlib.sha256()
-    for module in ("dense.py", "reconstruction.py", "scene_data.py", "worker_bridge.py"):
+    for module in ("dense.py", "pose_recovery.py", "reconstruction.py", "scene_data.py", "surface.py", "worker_bridge.py"):
         algorithm.update((MODULES / module).read_bytes())
     key = hashlib.sha256(algorithm.digest() + encode(project)).hexdigest()
-    result = write_scene_archive(project, key, photo_path, MODULES / "sample-source.md", job / "scene.zip")
+    try:
+        result = write_scene_archive(project, key, photo_path, MODULES / "sample-source.md", job / "scene.zip")
+    except ReconstructionError as error:
+        result = {"error": str(error), "diagnostics": error.diagnostics}
     return encode(result).decode("utf-8")

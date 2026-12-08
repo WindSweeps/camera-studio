@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from hashlib import sha256
 from itertools import combinations
 from pathlib import Path
 
@@ -6,6 +7,13 @@ import cv2
 import numpy as np
 
 from dense import dense_points
+from pose_recovery import homography_check, recover_orientations, spread
+
+
+class ReconstructionError(ValueError):
+    def __init__(self, message, diagnostics):
+        super().__init__(message)
+        self.diagnostics = diagnostics
 
 
 def calibration(camera, width, height):
@@ -118,23 +126,107 @@ def geometry(a, b, pixels_a, pixels_b):
     return accepted, xyz, angles
 
 
-def match_pair(a, b, matcher):
-    empty = np.empty((0, 2), dtype=int)
-    if (len(a.features) < 2 or len(b.features) < 2
-            or np.linalg.norm(a.center - b.center) < 1e-9):
-        return empty, [], 0
-    forward = ratio_matches(matcher, a.descriptors, b.descriptors)
-    backward = ratio_matches(matcher, b.descriptors, a.descriptors)
-    pairs = [(i, j) for i, (j, _) in forward.items() if backward.get(j, (-1,))[0] == i]
-    if len(pairs) < 8:
-        return empty, [], len(pairs)
-    pairs = np.asarray(pairs)
-    valid, _, _ = geometry(a, b, a.features[pairs[:, 0]], b.features[pairs[:, 1]])
-    verified = pairs[valid]
-    if len(verified) < max(8, 0.1 * len(pairs)):
-        return empty, [], len(pairs)
-    scores = [max(forward[i][1], backward[j][1]) for i, j in verified]
-    return verified, scores, len(pairs)
+@dataclass
+class Pair:
+    i: int
+    j: int
+    indices: np.ndarray
+    scores: np.ndarray
+    planar: np.ndarray
+    rotation_only: bool
+    planar_ambiguous: bool = False
+    duplicate_view: bool = False
+
+
+def match_pair(views, i, j, matcher):
+    a, b = views[i], views[j]
+    pairs, scores = [], []
+    if len(a.features) >= 2 and len(b.features) >= 2:
+        forward = ratio_matches(matcher, a.descriptors, b.descriptors)
+        backward = ratio_matches(matcher, b.descriptors, a.descriptors)
+        for m, (n, ratio) in forward.items():
+            if n in backward and backward[n][0] == m:
+                pairs.append((m, n))
+                scores.append(max(ratio, backward[n][1]))
+    indices = np.asarray(pairs, dtype=int).reshape(-1, 2)
+    planar, rotation_only = homography_check(a, b, indices)
+    return Pair(i, j, indices, np.asarray(scores), planar, rotation_only)
+
+
+def verified_matches(views, pair):
+    a, b = views[pair.i], views[pair.j]
+    n = len(pair.indices)
+    empty = np.zeros(n, dtype=bool)
+    if n < 8 or pair.rotation_only or pair.duplicate_view or np.linalg.norm(a.center - b.center) < 1e-9:
+        return empty, np.inf
+    pa, pb = a.features[pair.indices[:, 0]], b.features[pair.indices[:, 1]]
+    valid, xyz, _ = geometry(a, b, pa, pb)
+    if (valid.sum() < max(8, 0.1 * n) or not spread(pa[valid], a) or not spread(pb[valid], b)):
+        return empty, np.inf
+    errors = []
+    for view, uv in ((a, pa), (b, pb)):
+        h = xyz[valid] @ view.projection[:, :3].T + view.projection[:, 3]
+        errors.append(np.linalg.norm(h[:, :2] / h[:, 2, None] - uv[valid], axis=1))
+    return valid, float(np.median(np.maximum(*errors)))
+
+
+def sample_matches(views, pair, mask, limit):
+    a, b = views[pair.i], views[pair.j]
+    pa, pb = a.features[pair.indices[:, 0]], b.features[pair.indices[:, 1]]
+    counts = [int(mask.sum()), int((~mask).sum())]
+    first = min(counts[0], max(limit // 2, limit - counts[1]))
+    samples = []
+    for accepted, quota in ((True, first), (False, limit - first)):
+        rows = np.flatnonzero(mask == accepted)
+        if not len(rows) or quota <= 0:
+            continue
+        coords = np.column_stack((pa[rows] / a.gray.shape[::-1], pb[rows] / b.gray.shape[::-1]))
+        chosen = int(np.argmin(pair.scores[rows]))
+        distance = np.full(len(rows), np.inf)
+        for _ in range(min(quota, len(rows))):
+            index = rows[chosen]
+            samples.append({"a": a.original_pixels(pa[index]).round(2).tolist(),
+                            "b": b.original_pixels(pb[index]).round(2).tolist(), "verified": accepted})
+            distance = np.minimum(distance, np.sum((coords - coords[chosen]) ** 2, axis=1))
+            distance[chosen] = -1
+            chosen = int(np.argmax(distance))
+    return samples
+
+
+def pose_fit(views, pairs):
+    checks = [verified_matches(views, p) for p in pairs]
+    coverage, strong = set(), set()
+    total, residual_sum = 0, 0
+    for pair, (mask, error) in zip(pairs, checks):
+        n = int(mask.sum())
+        if n:
+            coverage.update((pair.i, pair.j))
+            total += n
+            residual_sum += n * error
+            if n >= len(mask) * 0.65 and error < 0.65:
+                strong.update((pair.i, pair.j))
+    return checks, coverage, strong, total, residual_sum / max(1, total)
+
+
+def oriented_view(view, rotation):
+    translation = -rotation @ view.center
+    projection = view.intrinsics @ np.column_stack((rotation, translation))
+    return replace(view, rotation=rotation, translation=translation, projection=projection)
+
+
+def effective_camera(camera, view, changed):
+    params = {key: camera[key] for key in ("id", "position", "target")}
+    params["roll"] = camera.get("roll", 0)
+    if changed:
+        target_distance = np.linalg.norm(np.asarray(camera["target"]) - view.center)
+        forward, right = view.rotation[2], view.rotation[0]
+        base = np.cross(forward, [0., 1., 0.])
+        if np.linalg.norm(base) < 1e-8:
+            base = np.array([1., 0., 0.]) - forward * forward[0]
+        base /= np.linalg.norm(base)
+        params["target"] = (view.center + target_distance * forward).tolist()
+        params["roll"] = float(np.degrees(np.arctan2(right @ np.cross(forward, base), right @ base)))
+    return params
 
 
 def tracks_from_matches(edges):
@@ -200,36 +292,97 @@ def sparse_point(views, track):
     }
 
 
-def reconstruct(cameras):
+def failure_reason(views, pairs, verified, pose_mode):
+    if all(np.linalg.norm(views[p.i].center - views[p.j].center) < 1e-9 for p in pairs):
+        return "coincident_centers", "相机光心重合。请填写不同拍摄位置的实际坐标，单位为米。"
+    if sum(len(v.features) >= 8 for v in views) < 2:
+        return "insufficient_features", "至少两张照片需要清晰的纹理。请检查对焦、曝光和物体表面细节。"
+    candidates = [p for p in pairs if len(p.indices) >= 8]
+    if not candidates:
+        return "insufficient_matches", "照片之间缺少共同特征。请增加能够看见同一处细节的相邻视角。"
+    if all(p.rotation_only or p.planar_ambiguous for p in candidates):
+        return "low_parallax", "匹配集中在单一平面，或可由同一位置的转动解释。请移动相机并保留近处和远处的共同纹理。"
+    if not verified:
+        advice = "请核对照片与相机的配对、位置和视场角，并检查镜头畸变。"
+        if pose_mode == "fixed":
+            advice += "输入朝向为估计值时，可以使用自动姿态模式。"
+        return "pose_inconsistent", advice
+    return "insufficient_tracks", "能够在不同视角中相互印证的空间点太少，请补充拍摄角度接近且有重叠纹理的照片。"
+
+
+def reconstruct(cameras, pose_mode="auto"):
     if len(cameras) < 2:
         raise ValueError("至少需要两台位置不同、照片有重叠内容的相机。")
+    if pose_mode not in ("auto", "fixed"):
+        raise ValueError("请选择自动姿态或固定姿态模式。")
     ids = [c["id"] for c in cameras]
     if len(set(ids)) != len(ids):
         raise ValueError("每台相机需要不同的标识。")
     detector = cv2.SIFT_create(nfeatures=4500)
     matcher = cv2.BFMatcher(cv2.NORM_L2)
     views = [load_view(camera, detector) for camera in cameras]
-    edges, verified_pairs, diagnostics = [], [], []
-    for i, j in combinations(range(len(views)), 2):
-        a, b = views[i], views[j]
-        pairs, scores, candidates = match_pair(a, b, matcher)
-        diagnostics.append({"cameras": [a.camera_id, b.camera_id], "mutualMatches": candidates,
-                            "verifiedMatches": len(pairs), "stereoPoints": 0})
-        if len(pairs):
-            edges.extend((score, (i, int(m)), (j, int(n))) for score, (m, n) in zip(scores, pairs))
-            verified_pairs.append((i, j, pairs, diagnostics[-1]))
+    pairs = [match_pair(views, i, j, matcher) for i, j in combinations(range(len(views)), 2)]
+    first_image = {}
+    duplicates = {}
+    for idx, view in enumerate(views):
+        fingerprint = (view.gray.shape, sha256(view.gray).digest())
+        if fingerprint in first_image:
+            duplicates[idx] = first_image[fingerprint]
+        else:
+            first_image[fingerprint] = idx
+    for pair in pairs:
+        pair.duplicate_view = pair.i in duplicates or pair.j in duplicates
+    checks, covered, strong, total, median = pose_fit(views, pairs)
+    changed = set()
+    if pose_mode == "auto" and len(strong) < len(views) - len(duplicates):
+        rotations = recover_orientations(views, pairs)
+        if rotations:
+            adjusted = [oriented_view(view, rotations[i]) if i in rotations else view for i, view in enumerate(views)]
+            alt, alt_covered, alt_strong, alt_total, alt_median = pose_fit(adjusted, pairs)
+            improved = (len(alt_covered) > len(covered) or len(alt_strong) > len(strong)
+                        or alt_total > total * 1.12 or (alt_total >= total and alt_median < 0.6 * median))
+            if covered.issubset(alt_covered) and improved:
+                changed = {i for i, r in rotations.items() if np.linalg.norm(views[i].rotation - r) > 1e-9}
+                views, checks = adjusted, alt
+    diagnostics = {"pairs": [], "keypointsByCamera": {v.camera_id: len(v.features) for v in views},
+                   "unusedCameraIds": ids.copy(), "poseMode": pose_mode,
+                   "poseSource": "recovered" if changed else "input", "reasonCode": "ok", "advice": "",
+                   "duplicateOf": {ids[i]: ids[original] for i, original in duplicates.items()}}
+    edges, verified_pairs = [], []
+    sample_limit = min(48, 2400 // len(pairs))
+    for pair, (mask, _) in zip(pairs, checks):
+        i, j = pair.i, pair.j
+        verified = pair.indices[mask]
+        row = {"cameras": [ids[i], ids[j]], "mutualMatches": len(pair.indices),
+               "verifiedMatches": len(verified), "stereoPoints": 0,
+               "samples": sample_matches(views, pair, mask, sample_limit)}
+        diagnostics["pairs"].append(row)
+        if len(verified):
+            edges.extend((s, (i, int(m)), (j, int(n))) for s, (m, n) in zip(pair.scores[mask], verified))
+            verified_pairs.append((i, j, verified, row))
     sparse = [p for track in tracks_from_matches(edges) if (p := sparse_point(views, track)) is not None]
     if len(sparse) < 8:
-        raise ValueError("可验证的三维特征不足。请核对相机位置、朝向、视场角与照片配对，"
-                         "并选用有拍摄间距、共同纹理清晰且已校正镜头畸变的照片。")
+        reason, advice = failure_reason(views, pairs, verified_pairs, pose_mode)
+        if len(duplicates) == len(views) - 1:
+            reason, advice = "low_parallax", "所有相机使用了相同的照片。请从不同位置拍摄，并为相机选择各自的照片。"
+        diagnostics.update(reasonCode=reason, advice=advice)
+        raise ReconstructionError(advice, diagnostics)
     dense = dense_points(views, verified_pairs, geometry, resize_transform)
     points = sparse + dense
     observed = {o["cameraId"] for p in points for o in p["observations"]}
+    diagnostics["unusedCameraIds"] = [cid for cid in ids if cid not in observed]
+    diagnostics["adjustedCameraIds"] = [ids[i] for i in sorted(changed)]
+    if diagnostics["unusedCameraIds"]:
+        diagnostics.update(reasonCode="partial", advice="部分相机缺少共同观测。可查看相机对的匹配位置，并补充相邻视角。")
+        if set(diagnostics["unusedCameraIds"]) == set(diagnostics["duplicateOf"]):
+            diagnostics["advice"] = "重复的照片只参与一次重建。请为其余相机选择对应拍摄位置的照片。"
+    multi_view = sum(len(p["observations"]) >= 3 for p in sparse)
     return {
         "points": points,
+        "effectiveCameras": [effective_camera(cam, view, i in changed) for i, (cam, view) in enumerate(zip(cameras, views))],
         "stats": {"sparsePoints": len(sparse), "densePoints": len(dense), "pointCount": len(points),
                   "cameraCount": len(views), "usedCameras": len(observed), "verifiedPairs": len(verified_pairs),
+                  "multiViewTracks": multi_view, "maxViewsPerTrack": max(len(p["observations"]) for p in sparse),
                   "medianSparseReprojectionErrorPx": float(np.median([p["reprojectionErrorPx"] for p in sparse]))},
-        "diagnostics": {"pairs": diagnostics, "unusedCameraIds": [cid for cid in ids if cid not in observed],
-                        "keypointsByCamera": {v.camera_id: len(v.features) for v in views}}
+        "diagnostics": diagnostics
     }

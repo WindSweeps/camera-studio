@@ -67,7 +67,7 @@ def build(destination):
     shutil.copytree(ROOT / "static", destination, dirs_exist_ok=True)
     for filename in ["backend.js", "worker.js", "worker_bridge.py"]:
         shutil.copy2(ROOT / "browser" / filename, destination / filename)
-    for filename in ["reconstruction.py", "dense.py", "scene_data.py"]:
+    for filename in ["reconstruction.py", "dense.py", "pose_recovery.py", "scene_data.py", "surface.py"]:
         shutil.copy2(ROOT / filename, destination / filename)
     sample.mkdir(exist_ok=True)
     for filename in ["left.png", "right.png", "README.md"]:

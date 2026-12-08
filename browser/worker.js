@@ -12,6 +12,8 @@ async function startEngine() {
     ["dense.py", "dense.py"],
     ["reconstruction.py", "reconstruction.py"],
     ["scene_data.py", "scene_data.py"],
+    ["pose_recovery.py", "pose_recovery.py"],
+    ["surface.py", "surface.py"],
     ["worker_bridge.py", "worker_bridge.py"],
     ["sample/README.md", "sample-source.md"],
   ];
@@ -38,6 +40,7 @@ function reconstruct(engine, project, images) {
       FS.writeFile(jobDir + "/" + id + ".png", new Uint8Array(bytes), {canOwn: true});
     }
     const result = JSON.parse(engine.bridge.reconstruct_scene(JSON.stringify(project), jobDir));
+    if (result.error) return {error: result.error, diagnostics: result.diagnostics};
     const zip = FS.readFile(jobDir + "/scene.zip").buffer;
     return {result, zip};
   } finally {
@@ -65,10 +68,11 @@ self.onmessage = async ({data}) => {
     }
     const engine = await enginePromise;
     self.postMessage({id, status: "正在匹配照片并重建三维点云…"});
-    const {result, zip} = reconstruct(engine, project, images);
-    self.postMessage({id, ok: true, result, zip}, [zip]);
+    const output = reconstruct(engine, project, images);
+    if (output.error) self.postMessage({id, ok: false, ...output});
+    else self.postMessage({id, ok: true, ...output}, [output.zip]);
   } catch (error) {
-    const message = String(error.message || error).trim().split("\n").at(-1);
+    const message = String(error.message || error).trim().split("\n").at(-1).replace(/^ValueError:\s*/, "");
     self.postMessage({id, ok: false, error: message});
   } finally {
     busy = false;

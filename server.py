@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from PIL import Image, ImageOps, UnidentifiedImageError
+from reconstruction import ReconstructionError
 
 from scene_data import MAX_PIXELS, MAX_UPLOAD, encode, sample_project, write_scene_archive
 from scene_data import checked_project as validate_project
@@ -156,6 +157,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             if isinstance(error, (BrokenPipeError, ConnectionResetError)):
                 return
             self.content(encode({"error": "文件读写失败：" + str(error)}), "application/json", 400)
+        except ReconstructionError as error:
+            self.content(encode({"error": str(error), "diagnostics": error.diagnostics}), "application/json", 422)
         except (ValueError, OverflowError) as error:
             self.content(encode({"error": str(error)}), "application/json", 422)
 

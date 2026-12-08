@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image
 
 from reconstruction import calibration, reconstruct
+from surface import build_surface, write_obj
 
 
 MAX_UPLOAD = 40 * 1024 * 1024
@@ -88,7 +89,10 @@ def checked_project(project, photo_path):
                 raise ValueError("焦距必须大于零。")
             camera["intrinsic"] = intrinsic
         cameras.append(camera)
-    return {"name": str(project.get("name", "我的场景"))[:120], "cameras": cameras}
+    mode = project.get("poseMode", "auto")
+    if mode not in ("auto", "fixed"):
+        raise ValueError("请选择自动校正朝向或使用输入姿态。")
+    return {"name": str(project.get("name", "我的场景"))[:120], "cameras": cameras, "poseMode": mode}
 
 
 def exported_camera(camera):
@@ -116,14 +120,20 @@ def ply_bytes(xyz, rgb):
 def write_scene_archive(project, key, photo_path, sample_readme, destination):
     cameras = project["cameras"]
     inputs = [{**cam, "imagePath": str(photo_path(cam["image"]))} for cam in cameras]
-    result = reconstruct(inputs)
+    result = reconstruct(inputs, pose_mode=project.get("poseMode", "auto"))
     points = result["points"]
     if not points:
         raise ValueError("未能恢复可靠的空间点。请检查照片重叠区域、相机朝向、视场角和位置单位。")
     xyz = np.array([p["xyz"] for p in points], dtype=np.float64)
     rgb = np.array([p["rgb"] for p in points], dtype=np.uint8)
-    stats = {k: v for k, v in result.items() if k != "points"}
-    projection = [exported_camera(cam) for cam in cameras]
+    stats = {"stats": result["stats"], "diagnostics": result["diagnostics"]}
+    effective = {pose["id"]: pose for pose in result["effectiveCameras"]}
+    projection = []
+    for cam in cameras:
+        pose = exported_camera({**cam, **effective[cam["id"]]})
+        pose["inputPose"] = {k: cam[k] for k in ("position", "target", "roll")}
+        projection.append(pose)
+    surface = build_surface(points, projection, xyz)
     # 按空间网格选取代表点，使小型摘要覆盖整个实测区域。
     lower = xyz.min(axis=0)
     upper = xyz.max(axis=0)
@@ -131,7 +141,7 @@ def write_scene_archive(project, key, photo_path, sample_readme, destination):
     _, indices = np.unique(bins, axis=0, return_index=True)
     summary = {
         "name": project["name"], "geometry": "observed colored point cloud", "unit": "meter",
-        "pointCount": len(points), "cameraCount": len(cameras),
+        "pointCount": len(points), "cameraCount": len(cameras), "triangleCount": surface["triangleCount"],
         "bounds": {"min": lower.tolist(), "max": upper.tolist()},
         "sampledPoints": [points[i] for i in indices],
         "observationCountByCamera": {
@@ -142,15 +152,21 @@ def write_scene_archive(project, key, photo_path, sample_readme, destination):
         "coverage": "Only camera-supported samples are stored. Gaps and occluded regions have unknown geometry.",
     }
     scene = {
-        "schemaVersion": 1, "name": project["name"], "coordinates": COORDINATES, "cameras": projection,
+        "schemaVersion": 2, "name": project["name"], "coordinates": COORDINATES, "cameras": projection,
+        "poseSource": stats["diagnostics"]["poseSource"], "poseMode": project.get("poseMode", "auto"),
         "files": {"summary": "summary.json", "geometry": "scene.ply", "pointEvidence": "points.jsonl"},
         "observations": "One JSON object per point, with xyz in meters, rgb in sRGB bytes, "
                         "and observations containing cameraId and full-resolution pixel uv.",
     }
+    if surface["triangleCount"]:
+        scene["files"].update(surface="surface.obj", materials="surface.mtl")
+        scene["surfaceDescription"] = "Local triangles interpolate nearby observed stereo samples. The texture comes from the named camera."
     with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as archive:
         archive.writestr("scene.json", encode(scene))
         archive.writestr("summary.json", encode(summary))
         archive.writestr("scene.ply", ply_bytes(xyz, rgb))
+        if surface["triangleCount"]:
+            write_obj(archive, surface, xyz)
         with archive.open("points.jsonl", "w") as evidence:
             for p in points:
                 evidence.write(encode(p) + b"\n")
@@ -158,5 +174,5 @@ def write_scene_archive(project, key, photo_path, sample_readme, destination):
             archive.write(photo_path(cam["image"]), "images/" + cam["id"] + ".png", zipfile.ZIP_STORED)
         if any(c["image"].startswith("sample-") for c in cameras):
             archive.write(sample_readme, "images/SOURCE.md")
-    return {"id": key, "summary": summary,
+    return {"id": key, "summary": summary, "surface": surface, "effectiveCameras": result["effectiveCameras"],
             "points": [{"xyz": p["xyz"], "rgb": p["rgb"]} for p in points]}

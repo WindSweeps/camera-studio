@@ -13,6 +13,6 @@ export function exportUrl(id) {
 export async function api(url, options) {
   const response = await fetch(url, options);
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "服务请求失败，请检查本地工作台。");
+  if (!response.ok) throw Object.assign(new Error(data.error || "服务请求失败，请检查本地工作台。"), {diagnostics: data.diagnostics});
   return data;
 }
