@@ -7,8 +7,10 @@ export const toStepMm = ([x,y,z]) => [x*1000,-z*1000,y*1000];
 export const fromStepMm = ([x,y,z]) => [x/1000,z/1000,-y/1000];
 
 export class CadView {
-  constructor(stage, overlay, onPick) {
+  constructor(stage, overlay, onPick, onHole) {
     this.stage = stage;
+    this.onHole = onHole;
+    this.holeLabels = [];
     this.scene = new THREE.Scene();
     this.renderer = new THREE.WebGLRenderer({antialias:true});
     this.renderer.setClearColor(0x142226);
@@ -97,23 +99,118 @@ export class CadView {
     if (!this.model) return;
     const directions={iso:[1,.7,1.15],front:[0,0,1],side:[1,0,0],top:[0,1,.00001]};
     const focus=this.visibleBounds.getBoundingSphere(new THREE.Sphere());
+    this.frame(focus,vector(directions[mode]));
+  }
+
+  frame(focus,direction) {
+    const up=Math.abs(direction.clone().normalize().y)>.999?new THREE.Vector3(0,0,-1):new THREE.Vector3(0,1,0);
+    if(!this.eye.up.equals(up)){
+      this.orbit.dispose();this.eye.up.copy(up);
+      this.orbit=new OrbitControls(this.eye,this.renderer.domElement);
+      this.orbit.addEventListener('change',()=>this.draw());
+    }
     this.orbit.target.copy(focus.center);
     const aspect=Math.max(.02,this.stage.clientWidth/Math.max(1,this.stage.clientHeight));
     const angle=Math.atan(Math.tan(THREE.MathUtils.degToRad(21))*Math.min(1,aspect));
-    this.eye.position.copy(focus.center).addScaledVector(vector(directions[mode]).normalize(),focus.radius*1.1/Math.sin(angle));
+    this.eye.position.copy(focus.center).addScaledVector(direction.normalize(),focus.radius*1.1/Math.sin(angle));
     this.orbit.minDistance=this.radius*.015; this.orbit.maxDistance=this.radius*80;
     this.orbit.update(); this.draw();
+  }
+
+  referenceHoles(option,selected,segment) {
+    if (this.holeOption!==option||this.holeSegment!==segment) {
+      this.holeOption=option;
+      this.holeSegment=segment;
+      const layer=document.querySelector('#cad-holes');
+      this.holeLabels=(option?.points??[]).map((p,index)=>{
+        const label=document.createElement('button');
+        label.className='cad-hole';
+        const number=document.createElement('span');number.textContent=String(index+1);label.append(number);
+        label.setAttribute('aria-label',`选择 CAD 孔 ${index+1}`);
+        label.title=`CAD 孔 ${index+1} · STEP (${p.stepMm.join(', ')}) mm`;
+        label.onclick=()=>this.onHole(p.id);
+        return {id:p.id,world:vector(fromStepMm(p.stepMm)),label};
+      });
+      layer.replaceChildren(...this.holeLabels.map(h=>h.label));
+      this.edge=null;
+      if(segment?.length===2){
+        const ns='http://www.w3.org/2000/svg';
+        const svg=document.createElementNS(ns,'svg'),line=document.createElementNS(ns,'line');
+        svg.classList.add('hole-segment');svg.setAttribute('viewBox','0 0 100 100');svg.setAttribute('preserveAspectRatio','none');
+        svg.setAttribute('aria-label','CAD 刀片边缘');svg.append(line);
+        const label=document.createElement('span');label.className='hole-segment-name';label.textContent='CAD 刀片边缘';
+        layer.prepend(svg,label);
+        this.edge={svg,line,label,ends:segment.map(p=>vector(fromStepMm(p)))};
+      }
+    }
+    for(const h of this.holeLabels)h.label.setAttribute('aria-pressed',String(h.id===selected));
+    this.placeHoleLabels();
+  }
+
+  placeHoleLabels() {
+    for(const {world,label} of this.holeLabels){
+      const v=world.clone().project(this.eye);
+      label.hidden=Math.abs(v.x)>1||Math.abs(v.y)>1||Math.abs(v.z)>1;
+      label.style.left=(v.x+1)*50+'%';label.style.top=(1-v.y)*50+'%';
+    }
+    if(this.edge){
+      const {line,label,svg,ends}=this.edge;
+      const [a,b]=ends.map(p=>p.clone().applyMatrix4(this.eye.matrixWorldInverse));
+      const near=-this.eye.near,far=-this.eye.far;
+      const visible=!(a.z>near&&b.z>near||a.z<far&&b.z<far);
+      svg.style.display=visible?'':'none';label.hidden=!visible;
+      if(visible){
+        for(const [p,q] of [[a,b],[b,a]]){
+          const z=THREE.MathUtils.clamp(p.z,far,near);
+          if(z!==p.z)p.lerp(q,(z-p.z)/(q.z-p.z));
+        }
+        a.applyMatrix4(this.eye.projectionMatrix);b.applyMatrix4(this.eye.projectionMatrix);
+        const x1=(a.x+1)*50,y1=(1-a.y)*50,x2=(b.x+1)*50,y2=(1-b.y)*50;
+        for(const [key,value] of Object.entries({x1,y1,x2,y2}))line.setAttribute(key,value);
+        label.style.left=(x1+x2)/2+'%';label.style.top=(y1+y2)/2+'%';
+      }
+    }
+  }
+
+  frameHoles() {
+    const points=this.holeLabels.map(h=>h.world);
+    if(!points.length)return;
+    if(!this.stage.clientWidth||!this.stage.clientHeight){this.pendingHoleFrame=this.holeOption;return;}
+    const focus=new THREE.Sphere().setFromPoints([...points,...(this.edge?.ends??[])]);
+    focus.radius=Math.max(focus.radius*1.4,this.radius*.015);
+    const specified=this.holeOption.viewDirectionGlb;
+    if(specified?.length===3&&specified.every(Number.isFinite)&&Math.hypot(...specified)>0){
+      this.frame(focus,vector(specified));return;
+    }
+    const direction=this.eye.position.clone().sub(this.orbit.target).normalize();
+    let longest=new THREE.Vector3();
+    for(const a of points)for(const b of points){
+      const side=a.clone().sub(b);
+      if(side.lengthSq()>longest.lengthSq())longest=side;
+    }
+    longest.normalize();
+    direction.addScaledVector(longest,-direction.dot(longest));
+    if(direction.lengthSq()<.001){
+      const up=Math.abs(longest.y)<.9?new THREE.Vector3(0,1,0):new THREE.Vector3(0,0,1);
+      direction.crossVectors(longest,up);
+    }
+    this.frame(focus,direction);
   }
 
   draw() {
     const w=this.stage.clientWidth,h=this.stage.clientHeight;
     if (!this.model || !w || !h) return;
+    if(this.pendingHoleFrame){
+      const deferred=this.pendingHoleFrame;this.pendingHoleFrame=null;
+      if(deferred===this.holeOption){this.frameHoles();return;}
+    }
     this.renderer.setSize(w,h,false);
     const d=this.eye.position.distanceTo(this.center);
     this.eye.near=Math.max(this.radius*.0001,d-this.radius*1.4);
     this.eye.far=d+this.radius*3;
     this.eye.aspect=w/h; this.eye.updateProjectionMatrix();
     this.renderer.render(this.scene,this.eye);
+    this.placeHoleLabels();
   }
 
   markers(points,pending,spot) {

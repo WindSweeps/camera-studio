@@ -21,7 +21,7 @@
       <header class="panel-bar" data-drag="inspector" draggable="true"><span class="grip">⠿</span><h2>装配模型</h2><button class="layout-button">布局</button></header>
       <div class="cad-tools"><button id="fit-model">适应模型</button><button data-orientation="front">正视</button><button data-orientation="side">侧视</button><button data-orientation="top">俯视</button></div>
       <div class="cad-tools" id="part-tools" hidden><select id="part" aria-label="显示零件"></select><label><input type="checkbox" id="glass" checked>显示玻璃</label></div>
-      <div id="cad-stage" aria-label="可旋转的 CAD 装配模型"><span id="cad-empty">打开案例包以载入离子阱模型与两张实拍照片。</span></div>
+      <div id="cad-stage" aria-label="可旋转的 CAD 装配模型"><span id="cad-empty">打开案例包以载入离子阱模型与两张实拍照片。</span><div id="cad-holes" aria-label="当前方案的 CAD 参考孔"></div></div>
       <form id="cad-coordinate" hidden><span>STEP 坐标（mm）</span><label>X<input required type="number" step="any"></label><label>Y<input required type="number" step="any"></label><label>Z<input required type="number" step="any"></label><button>选取坐标</button></form>
       <div id="model-info">STEP 尺寸与坐标使用毫米</div>
     </section>
@@ -29,8 +29,15 @@
     <section id="viewer" class="panel">
       <header class="panel-bar" data-drag="viewer" draggable="true"><span class="grip">⠿</span><h2>实拍照片</h2><button class="layout-button">布局</button></header>
       <div class="photo-bar"><nav id="photo-tabs" aria-label="拍摄视角"></nav><div id="photo-zoom" hidden><button id="zoom-out" aria-label="缩小照片">−</button><button id="zoom-home" aria-label="恢复完整照片">1×</button><button id="zoom-in" aria-label="放大照片">＋</button></div></div>
-      <div id="photo-area"><div id="image-plane" hidden><img id="photo" alt="当前相机原照" draggable="false"><div id="cad-overlay"></div><div id="photo-marks"></div></div></div>
+      <div id="photo-area"><div id="image-plane" hidden><img id="photo" alt="当前相机原照" draggable="false"><div id="cad-overlay"></div><div id="photo-landmarks"></div><div id="photo-marks"></div></div></div>
       <div id="case-inspector" hidden>
+        <div id="landmarks" hidden>
+          <div class="case-row"><label>参考孔组<select id="landmark-group"></select></label><button id="landmark-photo">定位照片</button><button id="landmark-cad">定位 CAD</button></div>
+          <p id="landmark-note"></p>
+          <div class="case-row" id="landmark-options"><label>CAD 方案<select id="landmark-option"></select></label><span id="cad-hole-buttons" aria-label="选择一个 CAD 孔"></span></div>
+          <div id="landmark-pair" hidden><p id="landmark-hint" aria-live="polite"></p><div class="case-row"><span id="image-hole-buttons" aria-label="照片中已定位的孔心"></span><button id="landmark-confirm" disabled>确认对应</button><button id="landmark-cancel">取消选择</button></div></div>
+          <button id="landmark-undo" hidden>撤销本组最近一次对应</button>
+        </div>
         <p id="physical"></p>
         <p id="spot-position"></p>
         <div class="case-row"><button id="overlay-orbit">按模型当前方向叠加</button><button id="show-fit" hidden>查看求解投影</button><button id="hide-overlay" hidden>隐藏叠加</button><label id="alpha-control" hidden>模型不透明度<input id="alpha" type="range" min="0" max="100" value="52"></label><label id="scale-control" hidden>手工缩放<input id="overlay-scale" type="range" min="0.1" max="4" step=".01" value="1"></label></div>

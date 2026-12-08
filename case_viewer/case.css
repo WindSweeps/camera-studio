@@ -11,3 +11,47 @@ main button,main select{background:#263d40;color:#deebe1;border-color:#526a62}ma
 #spot-position{color:#ffda91}#spot-position:empty{display:none}
 .photo-bar,#photo-zoom{display:flex;align-items:center;gap:4px}.photo-bar{justify-content:space-between;border-bottom:1px solid #3d514e;padding-right:8px}.photo-bar nav{border:0}#photo-zoom button{min-height:26px;padding:3px 7px}
 #image-plane{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+#landmarks { display:grid; gap:5px; border-bottom:1px solid #506263; padding-bottom:7px }
+#landmarks .case-row > * { min-width:0 }
+#landmarks select { max-width:min(45vw,275px); height:auto }
+#landmark-note, #landmark-hint { color:#cee4eb }
+#landmark-note:empty { display:none }
+#landmark-undo { justify-self:start }
+#cad-hole-buttons, #image-hole-buttons { display:inline-flex; gap:4px; flex-wrap:wrap }
+.hole-choice[aria-pressed=true] { outline:2px solid #9bdeed; outline-offset:1px }
+
+#photo-landmarks, #cad-holes { position:absolute; inset:0; pointer-events:none }
+#cad-holes { z-index:1 }
+.hole-region { position:absolute; border:1px dashed #afe4f4; box-shadow:0 0 0 1px #152a32; pointer-events:none }
+.hole-region.is-active { border-style:solid }
+.hole-inspection { position:absolute; border:2px dashed #eedb9f; pointer-events:none }
+.hole-inspection span {
+  position:absolute; top:100%; left:-2px; white-space:nowrap; padding:0 3px;
+  color:#ffeabd; background:#302b20df; font:600 var(--small) system-ui;
+}
+.hole-region-name, .hole-segment-name {
+  position:absolute; white-space:nowrap; font:600 var(--small) system-ui; color:#d9f6ff;
+  background:#193741ed; padding:0 3px; line-height:1.35; border-radius:2px;
+}
+.hole-region-name {
+  left:0; bottom:100%; max-width:250px; overflow:hidden; text-overflow:ellipsis; pointer-events:auto; cursor:pointer;
+}
+.hole-segment { position:absolute; inset:0; width:100%; height:100% }
+.hole-segment line { stroke:#a5eaff; stroke-width:2; vector-effect:non-scaling-stroke }
+.hole-segment-name { transform:translate(4px,-100%) }
+.case-dot.hole-center { border-color:#9ee5fc; border-radius:0; transform:translate(-50%,-50%) rotate(45deg); width:9px; height:9px }
+.case-dot.hole-center:not(.is-active)::after { display:none }
+button.case-dot.hole-center { pointer-events:auto; padding:0; min-height:0; min-width:0; background:transparent }
+.case-dot.hole-center::after { color:#cdefff; bottom:7px; transform:rotate(-45deg); transform-origin:bottom left }
+.case-dot.hole-draft { border-color:white; border-style:dashed; width:16px; height:16px }
+.cad-hole {
+  position:absolute; transform:translate(-50%,-50%); pointer-events:auto; min-width:26px; min-height:26px;
+  border:0; padding:0; background:transparent; color:#d8f7ff; font:600 var(--small) system-ui;
+}
+.cad-hole:hover, .cad-hole[aria-pressed=true] { background:transparent; color:#d8f7ff }
+.cad-hole::before {
+  content:''; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+  width:9px; height:9px; border:1px solid #9ee5fc; border-radius:50%; box-shadow:0 0 0 1px #142529;
+}
+.cad-hole span { position:absolute; bottom:70%; left:70%; border-radius:3px; background:#193741ef; padding:0 3px }
+.cad-hole[aria-pressed=true]::before { outline:2px solid white; outline-offset:2px }
